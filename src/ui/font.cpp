@@ -1,0 +1,235 @@
+#include <algorithm>
+#include "font.h"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace ui {
+namespace {
+
+struct Glyph { Tex3DS_SubTexture fill, ring; short xo, yo, w, h; float adv; bool ink; };
+struct FontData { short asc = 0, desc = 0; Glyph g[224]; C3D_Tex* tex = nullptr; bool ok = false; };   // g: bytes 32-255 (bake_fonts.py: ASCII, extra Latin at 128+, Latin-1)
+
+C2D_SpriteSheet g_fonts;
+u32 g_ring = 0; float g_ringA = 0.85f;   // setOutlineAlpha: the ring's alpha x the text's
+int g_shadowOff = 0; float g_shadowA = 0;   // setShadow   // outline rgb (C2D colours are 0xAABBGGRR)
+FontData g_f[F_COUNT];
+
+short rd16(FILE* f) { unsigned char b[2]; if (std::fread(b, 1, 2, f) != 2) return 0; return (short)(b[0] | b[1] << 8); }
+
+const Glyph* glyph(const FontData& fd, unsigned char c) { return c >= 32 && (c <= 126 || fd.g[c - 32].ink) ? &fd.g[c - 32] : &fd.g['?' - 32]; }
+
+// The sheet's slot for a code point: ASCII and Latin-1 at their own codes, the other Latin letters the game's names use
+// at 128+ (the order of EXTRA in tools/bake_fonts.py), typographic quotes and dashes as their plain ones.
+unsigned char slotOf(unsigned cp) {
+    static const unsigned short kExtra[] = {0x11f, 0x131, 0x142, 0x141, 0x15f, 0x15e, 0x130, 0x11e, 0x161, 0x10d, 0x17e, 0x107,
+                                            0x144, 0x15b, 0x17c, 0x105, 0x119, 0x160, 0x10c, 0x17d, 0x158, 0x159, 0x151, 0x171};
+    if (cp < 127 || (cp >= 160 && cp <= 255)) return (unsigned char)cp;
+    for (unsigned i = 0; i < sizeof kExtra / sizeof *kExtra; i++) if (kExtra[i] == cp) return (unsigned char)(128 + i);
+    if (cp == 0x2018 || cp == 0x2019) return '\'';
+    if (cp == 0x201c || cp == 0x201d) return '"';
+    if (cp == 0x2013 || cp == 0x2014) return '-';
+    return '?';
+}
+// The glyph at p (one UTF-8 character; a stray byte reads as itself), p moved past it.
+const Glyph* nextGlyph(const FontData& fd, const char*& p, const char* end) {
+    const unsigned char c = (unsigned char)*p++;
+    if (c < 0x80) return glyph(fd, c);
+    int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    unsigned cp = c & (0x3F >> more);
+    if (!more || end - p < more) return glyph(fd, '?');
+    for (int k = 0; k < more; k++) {
+        const unsigned char b = (unsigned char)p[k];
+        if ((b & 0xC0) != 0x80) return glyph(fd, '?');
+        cp = cp << 6 | (b & 0x3F);
+    }
+    p += more;
+    return glyph(fd, slotOf(cp));
+}
+
+// One line (no '\n'), pen at whole pixels.
+void drawLine(const FontData& fd, const char* s, size_t n, float x, float y, float z, u32 col, bool outline) {
+    C2D_ImageTint t;
+    if (g_shadowOff > 0) {   // the font's drop shadow: the fill in black, down-right, under everything
+        C2D_PlainImageTint(&t, (u32)(u8)(((col >> 24) & 0xFF) * g_shadowA) << 24, 1.0f);
+        float pen = x;
+        for (const char *q = s, *qe = s + n; q < qe;) {
+            const Glyph* g = nextGlyph(fd, q, qe);
+            if (g->ink) C2D_DrawImageAt({fd.tex, &g->fill}, std::floor(pen + 0.5f) + g->xo + g_shadowOff, std::floor(y + 0.5f) + g->yo + g_shadowOff, z - 0.0002f, &t, 1, 1);
+            pen += g->adv;
+        }
+    }
+    for (int pass = outline ? 0 : 1; pass < 2; pass++) {
+        u32 c = pass ? col : (g_ring & 0x00FFFFFF) | ((u32)(u8)(((col >> 24) & 0xFF) * g_ringA) << 24);
+        C2D_PlainImageTint(&t, c, 1.0f);
+        float pen = x;
+        for (const char *q = s, *qe = s + n; q < qe;) {
+            const Glyph* g = nextGlyph(fd, q, qe);
+            if (g->ink) {
+                C2D_Image im = {fd.tex, pass ? &g->fill : &g->ring};
+                C2D_DrawImageAt(im, std::floor(pen + 0.5f) + g->xo, std::floor(y + 0.5f) + g->yo, z + pass * 0.0002f, &t, 1, 1);
+            }
+            pen += g->adv;
+        }
+    }
+}
+
+float lineWidth(const FontData& fd, const char* s, size_t n) {
+    float w = 0;
+    for (const char *q = s, *qe = s + n; q < qe;) w += nextGlyph(fd, q, qe)->adv;
+    return w;
+}
+
+// Splits s into lines no wider than w (words kept whole unless a word alone is wider).
+void wrap(const FontData& fd, const char* s, float w, std::vector<std::pair<const char*, size_t>>& out) {
+    const char* p = s;
+    while (*p) {
+        const char* lineStart = p; const char* lastBreak = nullptr; float width = 0;
+        while (*p && *p != '\n') {
+            const char* q = p; float a = nextGlyph(fd, q, p + 4)->adv;   // a NUL stops the decode (not a continuation byte)
+            if (*p == ' ') lastBreak = p;
+            if (width + a > w && p > lineStart) {
+                if (lastBreak) p = lastBreak;
+                break;
+            }
+            width += a; p = q;
+        }
+        size_t n = p - lineStart;
+        while (n && lineStart[n - 1] == ' ') n--;
+        out.push_back({lineStart, n});
+        if (*p == ' ' || *p == '\n') p++;
+        while (*p == ' ') p++;
+    }
+}
+
+} // namespace
+
+bool fontsLoad() {
+    g_fonts = C2D_SpriteSheetLoad("romfs:/gfx/fonts.t3x");
+    FILE* f = std::fopen("romfs:/gfx/fonts.bin", "rb");
+    if (!g_fonts || !f) { if (f) std::fclose(f); return false; }
+    char magic[4]; if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, "STF1", 4)) { std::fclose(f); return false; }
+    int count = rd16(f);
+    for (int i = 0; i < count && i < F_COUNT; i++) {
+        FontData& fd = g_f[i];
+        fd.asc = rd16(f); fd.desc = rd16(f);
+        float W = rd16(f), H = rd16(f); int n = rd16(f);
+        C2D_Image img = C2D_SpriteSheetGetImage(g_fonts, i);
+        fd.tex = img.tex;
+        const Tex3DS_SubTexture& s = *img.subtex;
+        auto sub = [&](int px, int py, int w, int h) {
+            Tex3DS_SubTexture t;
+            t.width = w; t.height = h;
+            t.left = s.left + (s.right - s.left) * px / W; t.right = s.left + (s.right - s.left) * (px + w) / W;
+            t.top = s.top + (s.bottom - s.top) * py / H; t.bottom = s.top + (s.bottom - s.top) * (py + h) / H;
+            return t;
+        };
+        for (int k = 0; k < n; k++) {
+            short r[9]; for (short& v : r) v = rd16(f);
+            if (k >= 224) continue;
+            Glyph& g = fd.g[k];
+            g.w = r[4]; g.h = r[5]; g.xo = r[6]; g.yo = r[7]; g.adv = r[8] / 64.0f; g.ink = g.w > 0;
+            if (g.ink) { g.fill = sub(r[0], r[1], g.w, g.h); g.ring = sub(r[2], r[3], g.w, g.h); }
+        }
+        fd.ok = true;
+    }
+    std::fclose(f);
+    return true;
+}
+
+void fontsFree() { if (g_fonts) C2D_SpriteSheetFree(g_fonts); g_fonts = nullptr; }
+
+float lineHeight(Font f) { return g_f[f].asc + g_f[f].desc; }
+void setOutlineColor(u32 rgb) { g_ring = rgb & 0x00FFFFFF; }
+void setOutlineAlpha(float a) { g_ringA = a; }
+void setShadow(int off, float alpha) { g_shadowOff = off; g_shadowA = alpha; }
+float inkBottom(Font f, char c) { const Glyph* g = glyph(g_f[f], (unsigned char)c); return g->yo + g->h; }
+float inkMid(Font f, char c) { const Glyph* g = glyph(g_f[f], (unsigned char)c); return g->yo + g->h / 2.0f; }
+
+float textWidth(Font f, const char* s) {
+    float best = 0; const char* p = s;
+    while (true) {
+        const char* e = std::strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : std::strlen(p);
+        float w = lineWidth(g_f[f], p, n);
+        if (w > best) best = w;
+        if (!e) break;
+        p = e + 1;
+    }
+    return best;
+}
+
+void drawText(Font f, const char* s, float x, float y, float z, u32 col, int align, bool outline) {
+    const FontData& fd = g_f[f];
+    if (!fd.ok || !s) return;
+    const char* p = s;
+    while (true) {
+        const char* e = std::strchr(p, '\n'); size_t n = e ? (size_t)(e - p) : std::strlen(p);
+        float lx = x;
+        if (align) { float w = lineWidth(fd, p, n); lx -= align == 1 ? w / 2 : w; }
+        drawLine(fd, p, n, lx, y, z, col, outline);
+        if (!e) break;
+        p = e + 1; y += fd.asc + fd.desc;
+    }
+}
+
+// Centred on the string's ink rather than its line box: from the first glyph's left ink to the last one's right ink,
+// and from the highest ink top to the lowest ink bottom. For numbers in badges (the energy orb, block).
+void drawTextInkCentred(Font f, const char* s, float cx, float cy, float z, u32 col, float scale, bool outline) {
+    const FontData& fd = g_f[f];
+    if (!fd.ok || !s || !*s) return;
+    size_t n = std::strlen(s);
+    float pen = 0, l = 1e9f, r = -1e9f, t = 1e9f, b = -1e9f;
+    for (const char *q = s, *qe = s + n; q < qe;) {
+        const Glyph* g = nextGlyph(fd, q, qe);
+        if (g->ink) { l = std::min(l, pen + g->xo); r = std::max(r, pen + g->xo + g->w); t = std::min<float>(t, g->yo); b = std::max<float>(b, g->yo + g->h); }
+        pen += g->adv;
+    }
+    if (l > r) return;
+    float lw = lineWidth(fd, s, n);
+    // drawTextScaled centres the advance box on x and the line box on cy; shift so the ink box lands centred instead
+    float dx = (lw / 2 - (l + r) / 2) * scale, dy = ((fd.asc + fd.desc) / 2.0f - (t + b) / 2) * scale;
+    drawTextScaled(f, s, cx + dx, cy + dy, z, col, scale, outline);
+}
+
+void drawTextScaled(Font f, const char* s, float x, float cy, float z, u32 col, float scale, bool outline) {
+    const FontData& fd = g_f[f];
+    if (!fd.ok || !s) return;
+    if (scale > 0.995f && scale < 1.005f) { drawText(f, s, x, cy - (fd.asc + fd.desc) / 2.0f, z, col, 1, outline); return; }
+    size_t n = std::strlen(s);
+    float pen = x - lineWidth(fd, s, n) * scale / 2, top = cy - (fd.asc + fd.desc) * scale / 2;
+    C2D_ImageTint t;
+    for (int pass = outline ? 0 : 1; pass < 2; pass++) {
+        C2D_PlainImageTint(&t, pass ? col : (g_ring & 0x00FFFFFF) | ((u32)(u8)(((col >> 24) & 0xFF) * g_ringA) << 24), 1.0f);
+        float px = pen;
+        for (const char *q = s, *qe = s + n; q < qe;) {
+            const Glyph* g = nextGlyph(fd, q, qe);
+            if (g->ink) {
+                C2D_Image im = {fd.tex, pass ? &g->fill : &g->ring};
+                C2D_DrawImageAt(im, px + g->xo * scale, top + g->yo * scale, z + pass * 0.0002f, &t, scale, scale);
+            }
+            px += g->adv * scale;
+        }
+    }
+}
+
+float drawWrapped(Font f, const char* s, float x, float y, float w, float z, u32 col, int align, bool outline, float lineGap) {
+    const FontData& fd = g_f[f];
+    if (!fd.ok || !s) return 0;
+    std::vector<std::pair<const char*, size_t>> lines; wrap(fd, s, w, lines);
+    float lh = fd.asc + fd.desc + lineGap, y0 = y;
+    for (auto& [p, n] : lines) {
+        float lx = x;
+        if (align) { float lw = lineWidth(fd, p, n); lx += align == 1 ? (w - lw) / 2 : w - lw; }
+        drawLine(fd, p, n, lx, y, z, col, outline);
+        y += lh;
+    }
+    return y - y0;
+}
+
+int wrappedLines(Font f, const char* s, float w) {
+    std::vector<std::pair<const char*, size_t>> lines; wrap(g_f[f], s, w, lines); return (int)lines.size();
+}
+
+} // namespace ui

@@ -1,0 +1,36 @@
+# Never track game files, decompiled code, or anything derived from them
+/sts/
+/sts-assets/
+Slay.the.Spire*/
+build/
+romfs/
+obj/
+*.3dsx
+*.cia
+*.elf
+*.smdh
+*.map
+*.bnr
+tools/.venv/
+__pycache__/
+local/
+
+# Emulator captures and screen recordings stay local
+docs/evidence/
+docs/mock/
+*.mp4
+
+# Derived from the user's game by tools/gen_golden_*.sh
+tests/host/golden_*.txt
+
+# Generated from the user's game by tools/gen_cards.py
+src/content/*.gen.cpp
+src/**/*.gen.h
+
+# The game's own logs, and working notes: local only
+sendToDevs/
+/*_PLAN*.md
+/PLAN_*.md
+/MODLOG.md
+/AUDIT.md
+docs/*-plan.md
