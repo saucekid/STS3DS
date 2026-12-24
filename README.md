@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/sts3ds-logo.png" alt="Slay the Spire" width="320">
+<img src="docs/sts3ds-logo.gif" alt="Slay the Spire 3DS" width="320">
 
 **Slay the Spire, rebuilt in C++ and running natively on 3DS**
 
