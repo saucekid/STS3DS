@@ -138,6 +138,8 @@ bool init() {
     // that core is refused, on the game's own as before.
     bool isNew = false; APT_CheckNew3DS(&isNew);
     if (isNew) g_thread = threadCreate(decoder, nullptr, 32 * 1024, prio - 1, 2, false);
+    // An Old 3DS has only the system's core beside the game's (never ask it for core 2): a share of that one
+    else if (R_SUCCEEDED(APT_SetAppCpuTimeLimit(30))) g_thread = threadCreate(decoder, nullptr, 32 * 1024, prio - 1, 1, false);
     if (!g_thread) g_thread = threadCreate(decoder, nullptr, 32 * 1024, prio - 1, -2, false);
     if (!g_thread) { g_run = false; g_ok = false; }
     return g_ok;

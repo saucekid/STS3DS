@@ -1,5 +1,6 @@
 #include <malloc.h>
 #include "ui/proto.h"
+#include "gfx/pace.h"
 #include <3ds.h>
 #include <citro2d.h>
 #include <algorithm>
@@ -346,15 +347,15 @@ std::string upMark(const Card* c) { return !c->upgraded ? "" : !std::strcmp(c->d
 // Every other card's face lives in romfs/cards/<id>.t3x (small, then large; tools/pack_proto.py card_file), loaded the
 // first time it is drawn and kept while the run's deck or an offer holds it. evictCardArt() drops the rest; the sheets
 // are freed a frame later (flushCardArt, after C3D_FrameBegin has waited for the GPU), since the last frame drew them.
-struct CardArt { const CardDef* def; C2D_SpriteSheet sh; std::string locked = {}; };   // locked: a locked face's file, def null
-std::vector<CardArt> g_cardArt; std::vector<C2D_SpriteSheet> g_cardArtFree;
+struct CardArt { const CardDef* def; C2D_SpriteSheet sh; std::string locked = {}; u32 used = 0; };   // locked: a locked face's file, def null
+std::vector<CardArt> g_cardArt; std::vector<C2D_SpriteSheet> g_cardArtFree; u32 g_artFrame = 0;   // used: the frame it was last asked for
 C2D_SpriteSheet cardSheet(const CardDef* d) {
-    for (auto& a : g_cardArt) if (a.def == d) return a.sh;
+    for (auto& a : g_cardArt) if (a.def == d) { a.used = g_artFrame; return a.sh; }
     char path[96] = "romfs:/cards/"; size_t n = std::strlen(path);
     for (const char* p = d->id; *p && n < sizeof path - 5; p++) path[n++] = std::isalnum((unsigned char)*p) ? *p : '_';
     std::strcpy(path + n, ".t3x");
     C2D_SpriteSheet sh = C2D_SpriteSheetLoad(path);
-    g_cardArt.push_back({d, sh});
+    g_cardArt.push_back({d, sh, {}, g_artFrame});
     return sh;
 }
 C2D_SpriteSheet lockedSheet(const CardDef* d) {   // the class, type and rarity's locked face (tools/pack_proto.py)
@@ -362,9 +363,9 @@ C2D_SpriteSheet lockedSheet(const CardDef* d) {   // the class, type and rarity'
     const char* col = d->color == CardColor::Colorless ? kCol[4] : d->color == CardColor::Green ? kCol[1] : d->color == CardColor::Blue ? kCol[2] : d->color == CardColor::Purple ? kCol[3] : kCol[0];
     const std::string f = std::string("locked_") + col + (d->type == CardType::Attack ? "_ATTACK_" : d->type == CardType::Power ? "_POWER_" : "_SKILL_")
                         + (d->rarity == CardRarity::Rare ? "RARE" : d->rarity == CardRarity::Uncommon ? "UNCOMMON" : "COMMON");
-    for (auto& a : g_cardArt) if (a.locked == f) return a.sh;
+    for (auto& a : g_cardArt) if (a.locked == f) { a.used = g_artFrame; return a.sh; }
     C2D_SpriteSheet sh = C2D_SpriteSheetLoad(("romfs:/cards/" + f + ".t3x").c_str());
-    g_cardArt.push_back({nullptr, sh, f});
+    g_cardArt.push_back({nullptr, sh, f, g_artFrame});
     return sh;
 }
 template <class Keep> void evictCardArt(Keep keep) {
@@ -379,7 +380,7 @@ std::vector<RelicArt> g_relicArt; u32 g_relicUse = 0;
 C2D_SpriteSheet relicSheet(int idx) {
     g_relicUse++;
     for (auto& a : g_relicArt) if (a.idx == idx) { a.used = g_relicUse; return a.sh; }
-    if (g_relicArt.size() >= 8) {
+    if (g_relicArt.size() >= (pace::small ? 5u : 8u)) {
         size_t o = 0; for (size_t i = 1; i < g_relicArt.size(); i++) if (g_relicArt[i].used < g_relicArt[o].used) o = i;
         if (g_relicArt[o].sh) g_cardArtFree.push_back(g_relicArt[o].sh);
         g_relicArt.erase(g_relicArt.begin() + o);
@@ -407,7 +408,17 @@ C2D_SpriteSheet potionSheet(int idx) {
     g_potArt.push_back({idx, sh, g_relicUse});
     return sh;
 }
-void flushCardArt() { for (auto sh : g_cardArtFree) C2D_SpriteSheetFree(sh); g_cardArtFree.clear(); }
+void flushCardArt() {
+    if (pace::dry) return;
+    for (auto sh : g_cardArtFree) C2D_SpriteSheetFree(sh);
+    g_cardArtFree.clear(); g_artFrame++;
+    if (!pace::tight()) return;                                   // an Old 3DS running low: the face not seen for longest, past two seconds
+    size_t o = g_cardArt.size();
+    for (size_t i = 0; i < g_cardArt.size(); i++) if (g_artFrame - g_cardArt[i].used > 120 && (o == g_cardArt.size() || g_cardArt[i].used < g_cardArt[o].used)) o = i;
+    if (o == g_cardArt.size()) return;
+    if (g_cardArt[o].sh) g_cardArtFree.push_back(g_cardArt[o].sh);
+    g_cardArt.erase(g_cardArt.begin() + o);
+}
 // The card's composed frame + portrait: the packed sheet's for the starter cards, else its own file.
 C2D_Image cardImage(const Card* c, bool large) {
     if (c->isLocked) if (C2D_SpriteSheet sh = lockedSheet(c->def)) return img(sh, large ? 1 : 0);
@@ -693,6 +704,7 @@ CardFit fitCard(const Card* card, float w, const Card* before = nullptr) {
 // would be 5.8 px on a 72 px card), 12 px on the 150 px inspected card (exactly the game's 24 at half size).
 void faceFilter(C2D_Image im, bool on);
 void drawCardFace(const Card* card, float x, float y, float z, float w, float alpha = 1, bool dim = false, const Card* before = nullptr) {
+    if (pace::dry) return;
     bool large = w > 100;
     const bool hi = w > 74;   // past the hand's 72 px the inspect size's picture, scaled down: the small one was blown up a third at 96
     float H = w * 101 / 72;
@@ -889,6 +901,23 @@ void load() {
 #endif
 }
 }
+#ifdef STS3DS_DEVFILE
+namespace dev {
+// sdmc:/mem.txt: each new low in free memory and where; every ten seconds the steps and frames a second
+inline void watch(const char* where) {
+    static u32 low = ~0u; static int steps = 0, frames = 0; static u64 t0 = 0;
+    const u32 f = linearSpaceFree(); const u64 now = osGetTime();
+    steps++; if (!pace::dry) frames++;
+    const bool sec = t0 && now - t0 >= 10000;
+    if (f + 131072 < low || sec) if (FILE* o = std::fopen("sdmc:/mem.txt", "a")) {
+        if (f + 131072 < low) { low = f; std::fprintf(o, "low %u K heap %u K app %u M | %s\n", (unsigned)(f >> 10), (unsigned)(mallinfo().arena >> 10), (unsigned)(osGetMemRegionSize(MEMREGION_APPLICATION) >> 20), where); }
+        if (sec) std::fprintf(o, "steps %.1f/s frames %.1f/s x%d drawn %.1f ms undrawn %.1f wait %.1f gpu %.1f | %s\n", steps * 1000.0 / (now - t0), frames * 1000.0 / (now - t0), pace::rate, pace::ms[0] / std::max(1, pace::n[0]), pace::ms[1] / std::max(1, pace::n[1]), pace::ms[2] / std::max(1, pace::n[0]), C3D_GetDrawingTime(), where);
+        std::fclose(o);
+    }
+    if (!t0 || sec) { t0 = now; steps = frames = 0; for (double& v : pace::ms) v = 0; pace::n[0] = pace::n[1] = 0; }
+}
+}
+#endif
 #endif
 
 // Floating numbers fed from Combat::events.
@@ -10788,7 +10817,7 @@ struct Screen {
     int walkT = 0, walkN = 0;
     void walkDemo() {
         if (viewPile == 4 && rwMode == RW_NONE && scrollWait <= 0 && pickX < 0) {   // mapPickable: only once the room is done
-            if (++walkT == 60) { auto v = mapPickable(); if (!v.empty()) { auto p = v[v.size() / 2]; mapPick(p.first, p.second); } }
+            if (++walkT % 60 == 0) { auto v = mapPickable(); if (!v.empty()) { auto p = v[v.size() / 2]; mapPick(p.first, p.second); } }
         } else if (curRoom == RoomType::Shop && viewPile == 0 && procShow && rwBare) {   // the walk skips the Merchant
             if (++walkT == 120) proceed();
         } else walkT = 0;
@@ -11141,6 +11170,7 @@ int run() {
     gfx::spineInit(); std::srand((unsigned)svcGetSystemTick());
     auto s = std::make_unique<Screen>();
     s->initCache();
+    for (C2D_SpriteSheet sh : {g_sheet, g_map, g_shop, g_powbig, g_orbs}) if (sh) pace::toVram(C2D_SpriteSheetGetImage(sh, 0).tex);
     // The home screen first (dev builds that boot into a room or a fight skip it)
 #if defined(STS3DS_DEV) && (defined(STS3DS_ROOM) || defined(STS3DS_BOSSDEMO) || defined(STS3DS_DIRECT_FIGHT) || defined(STS3DS_WALK) || \
     defined(STS3DS_EVENTFILE) || defined(STS3DS_STUBROOM) || defined(STS3DS_TREASUREDEMO) || defined(STS3DS_SHOPDEMO) || \
@@ -11170,6 +11200,10 @@ int run() {
     double pf[4] = {}, pk[2] = {}; int pkN = 0; (void)pf; (void)pk; (void)pkN;   // dev: logic, hand, top, touch (ms); the worst frame of the last two seconds
     while (aptMainLoop() && g_sheet && g_scene) {
         const u64 tLoop = svcGetSystemTick(); (void)tLoop;
+        pace::step();                                 // an Old 3DS behind time: this step is not drawn
+#if defined(STS3DS_DEVFILE)
+        dev::watch(home ? "home" : s->encounter);
+#endif
         hidScanInput(); keymap::sync(); keymap::raw = hidKeysDown();
         u32 down = keymap::map(hidKeysDown()), up = keymap::map(hidKeysUp()), held = keymap::map(hidKeysHeld());
 #if defined(STS3DS_DEVFILE)
@@ -11186,7 +11220,7 @@ int run() {
             else if (s->canOpenSettings() && !s->unlockUp() && !s->finaleUp()) { s->iconPop[5] = 1.2f; s->openSettings(); down = 0; }
         }
         g_opt.sync();                                 // a profile picked or changed: its options
-        if (s->toHome && !s->homeCut && homeOut < kHomeOut) {   // startOver: fadeToBlack(2) over the last frame, left on the targets
+        if (s->toHome && !s->homeCut && homeOut < kHomeOut) { pace::dry = false;   // startOver: fadeToBlack(2) over the last frame, left on the targets
             const float lit0 = 1 - ease::fade(homeOut / (float)kHomeOut); homeOut += 2;
             const float lit1 = 1 - ease::fade(homeOut / (float)kHomeOut);
             const u32 k = C(0, 0, 0, (u8)std::ceil(255 * (homeOut >= kHomeOut || lit0 <= 0 ? 1.0f : 1 - lit1 / lit0)));
@@ -11202,6 +11236,11 @@ int run() {
         }
         if (s->toHome) {
             homeOut = 0; s->homeCut = false;
+            if (pace::small) {                        // the run's art goes, for the menu's large sheets (an Old 3DS)
+                evictCardArt([](const CardDef*) { return false; });
+                for (auto* v : {&g_relicArt, &g_potArt}) { for (auto& a : *v) if (a.sh) g_cardArtFree.push_back(a.sh); v->clear(); }
+                gfx::spinePurge(); sfx::purge();
+            }
             s->toHome = false; home = std::make_unique<HomeUi>(*s); home->enter(true);
             if (s->queueCredits) { s->queueCredits = false; home->openCredits(); if (s->death.ending) music::playTempBgmInstantly("CREDITS"); }   // playCreditsBgm: only after the Heart   // startOverButShowCredits
         }
@@ -11277,7 +11316,7 @@ int run() {
 #if defined(STS3DS_DEV) && defined(STS3DS_TEXTAUDIT)
         s->drawAudit(false);
 #endif
-        if (devMenu.timing) { char b[112]; std::snprintf(b, sizeof b, "cpu %.1f ms  frame %.1f ms  lin %.1fM heap %.1fM  %s", cpuMs, frameMs, linearSpaceFree() / 1048576.0, mallinfo().uordblks / 1048576.0, s->encounter); drawText(F_TINY, b, 4, 4, 0.95f, C(120, 255, 120)); }
+        if (devMenu.timing) { char b[112]; std::snprintf(b, sizeof b, "cpu %.1f ms  frame %.1f ms x%d  lin %.1fM heap %.1fM  %s", cpuMs, frameMs, pace::rate, linearSpaceFree() / 1048576.0, mallinfo().uordblks / 1048576.0, s->encounter); drawText(F_TINY, b, 4, 4, 0.95f, C(120, 255, 120)); }
 #if defined(STS3DS_DEV) && defined(STS3DS_WALK)
         { char b[96]; std::snprintf(b, sizeof b, "linear %u K  vram %u K  spine %s", (unsigned)(linearSpaceFree() >> 10), (unsigned)(vramSpaceFree() >> 10),
               gfx::spineLastFail() ? gfx::spineLastFail() : "ok"); drawText(F_TINY, b, 4, 16, 0.99f, C(120, 255, 120)); }
@@ -11285,6 +11324,7 @@ int run() {
 #if defined(STS3DS_DEV)
         if (devMenu.timing) {
             const u64 tEnd = svcGetSystemTick(); const double k = 1 / 268123.480;
+            if (pace::dry) for (auto& p : g_prof) p.t = 0;
             const double d[4] = {(tLogic - tLoop) * k, (tHand - frameStart) * k, (tTop - tHand) * k, (tEnd - tTop) * k};
             for (int i = 0; i < 4; i++) pf[i] = pf[i] * 0.9 + d[i] * 0.1;
             pk[0] = std::max(pk[0], d[1] + d[2] + d[3]); if (++pkN >= 120) { pk[1] = pk[0]; pk[0] = 0; pkN = 0; }
@@ -11311,8 +11351,9 @@ int run() {
             for (size_t i = 0; i < top5.size() && i < 16; i++) { ln += std::snprintf(l + ln, sizeof l - ln, "%s %.2f  ", top5[i].n, top5[i].ms); if (i % 4 == 3 || i + 1 == top5.size()) { drawText(F_TINY, l, 4, 24 + 10 * row++, 0.95f, C(120, 255, 120)); ln = 0; l[0] = 0; } }
         }
 #endif
-        cpuMs = cpuMs * 0.9 + 0.1 * (svcGetSystemTick() - frameStart) / 268123.480;
+        if (!pace::dry) cpuMs = cpuMs * 0.9 + 0.1 * (svcGetSystemTick() - frameStart) / 268123.480;
         C3D_FrameEnd(0);
+        if (pace::dry) continue;
         u64 now = svcGetSystemTick(); frameMs = frameMs * 0.9 + 0.1 * (now - last) / 268123.480; last = now;
     }
     s.reset();

@@ -90,6 +90,7 @@ void walk(u32* l, u32* r, u32 n, const C3D_RenderTarget* from) {
 // After the last top-screen draw, before the touch screen's target is cleared.
 void end(C3D_RenderTarget* top) {
     PROF("stereo");
+    if (pace::dry) return;                                // nothing was drawn (pace.h)
     C2D_Flush();
     draws = 0; words = 0;
     if (gpuCmdBuf != buf) return;                         // split on the way: nothing to run again (does not happen)

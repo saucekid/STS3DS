@@ -1,4 +1,4 @@
-# makerom RSF for STS3DS (New 3DS only).
+# makerom RSF for STS3DS (New 3DS, and Old 3DS in SystemMode 64MB: it ignores the New 3DS keys; see src/gfx/pace.h).
 # Key choices:
 #   SystemModeExt 124MB  - retail New 3DS application memory, keeps HOME Menu working
 #   CpuSpeed 804MHz + EnableL2Cache - New 3DS speedup requested in the exheader

@@ -1,4 +1,5 @@
 #include "audio/sfx.h"
+#include "gfx/pace.h"
 #include <3ds.h>
 #include <cstdio>
 #include <cstdlib>
@@ -17,20 +18,43 @@ constexpr int kLoopCh = 16;                  // the one looping sound
 float kVolume = 0.5f * 0.5f * 2.0f;  // SOUND_VOLUME * MASTER_VOLUME (0.5 * 0.5 by default), x2 for the 3DS speaker (setGain)
 float kMusicVol = 0.5f * 0.5f * 2.0f;
 bool g_ok = false;
-struct Clip { s16* data = nullptr; u32 samples = 0; };
+struct Clip { s16* data = nullptr; u32 samples = 0, used = 0; };   // used: the update it last played at
 std::unordered_map<std::string, Clip> g_clips;
 ndspWaveBuf g_wave[kChannels];
 int g_next = 0;
+u32 g_tick = 0;                              // updates so far
+constexpr u32 kKeep = 2 * 1024 * 1024;       // small memory: this much sound is kept (all of it is 37 MB)
+bool looping(const Clip& c);
+
+// Small memory: lets go of the sounds played longest ago until the rest fit in `most`. Never one that is playing, or was
+// a second ago (the DSP may still be reading it).
+void trim(u32 most) {
+    u32 sum = 0; for (auto& kv : g_clips) sum += kv.second.samples * 2;
+    while (sum > most) {
+        auto old = g_clips.end();
+        for (auto it = g_clips.begin(); it != g_clips.end(); ++it) {
+            const Clip& c = it->second;
+            if (!c.data || g_tick - c.used < 60 || looping(c) || (old != g_clips.end() && old->second.used <= c.used)) continue;
+            bool on = false;
+            for (int i = 0; i < kChannels; i++) on |= g_wave[i].data_vaddr == c.data && (g_wave[i].status == NDSP_WBUF_QUEUED || g_wave[i].status == NDSP_WBUF_PLAYING);
+            if (!on) old = it;
+        }
+        if (old == g_clips.end()) return;
+        sum -= old->second.samples * 2; linearFree(old->second.data); g_clips.erase(old);
+    }
+}
 
 const Clip* load(const char* key) {
     auto it = g_clips.find(key);
-    if (it != g_clips.end()) return it->second.data ? &it->second : nullptr;
+    if (it != g_clips.end()) { it->second.used = g_tick; return it->second.data ? &it->second : nullptr; }
+    if (pace::small) trim(pace::tight() ? kKeep / 2 : kKeep);
     Clip& c = g_clips[key];
     char path[96]; std::snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", key);
     FILE* f = std::fopen(path, "rb");
     if (!f) return nullptr;
     std::fseek(f, 0, SEEK_END); long n = std::ftell(f); std::fseek(f, 0, SEEK_SET);
-    c.data = (s16*)linearAlloc(n);
+    c.data = (s16*)linearAlloc(n); c.used = g_tick;
+    if (!c.data && pace::small) { trim(0); if (!(c.data = (s16*)linearAlloc(n))) { std::fclose(f); g_clips.erase(key); return nullptr; } }   // full: tried again the next time
     if (c.data && std::fread(c.data, 1, n, f) == (size_t)n) { c.samples = (u32)(n / 2); DSP_FlushDataCache(c.data, n); }
     else { if (c.data) linearFree(c.data); c.data = nullptr; }
     std::fclose(f);
@@ -64,6 +88,8 @@ void exit() {
     g_clips.clear();
     g_ok = false;
 }
+
+void purge() { trim(0); }
 
 void stop(const char* key) {
     if (!g_ok) return;
@@ -99,6 +125,7 @@ void play(const char* key, float vol, float pitch) {
 namespace {
 constexpr u32 kPiece = 4096; constexpr int kPieces = 3;
 ndspWaveBuf g_loopWave[kPieces]; float g_loopVol = 1, g_loopFade = -1; const Clip* g_loopClip = nullptr; u32 g_loopPos = 0;
+bool looping(const Clip& c) { return g_loopClip == &c; }
 void queuePiece(ndspWaveBuf& w) {
     const u32 n = std::min(kPiece, g_loopClip->samples - g_loopPos);
     std::memset(&w, 0, sizeof w);
@@ -120,6 +147,7 @@ void loop(const char* key, float vol) {
 void ambienceUpdate(float dt);
 void loopFadeOut() { if (g_loopClip && g_loopFade < 0) g_loopFade = 5; }
 void update() {
+    g_tick++;
     ambienceUpdate(1.0f / 60);
     if (!g_ok || !g_loopClip) return;
     if (g_loopFade >= 0) {                       // SoundInfo.update

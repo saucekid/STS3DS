@@ -14,7 +14,8 @@ struct SpineAsset {
     std::string name;
     spine::Atlas atlas;
     spine::SkeletonData data;
-    C3D_Tex tex{};
+    mutable C3D_Tex tex{};
+    mutable bool out = false; mutable u32 drawn = 0;   // small memory: its texture is let go until it is drawn again; the frame it last was
     bool ok = false;
     std::atomic<int> state{0};       // 0 waiting for the worker, 1 being read, 2 read (no texture yet), 3 done
     bool parsed = false; std::string t3x; const char* fail = nullptr;
@@ -35,6 +36,7 @@ bool spineInit();
 void spineFini();
 // Call once per frame before the first spineDraw (recycles the vertex buffer of two frames ago).
 void spineBeginFrame();
+void spinePurge();               // small memory: every skeleton's texture goes (none drawn in the last frames)
 int spineEpoch();                // how many draws so far: each leaves citro2d's plain blend and depth state behind
 // The screen the next spineDraw goes to: 400 (top, the default) or 320 (touch). Set it back to 400 after.
 void spineTarget(int width);

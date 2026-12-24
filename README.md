@@ -4,7 +4,7 @@
 
 **Slay the Spire, rebuilt in C++ and running natively on 3DS**
 
-![Console](https://img.shields.io/badge/console-New%203DS%20%C2%B7%20XL%20%C2%B7%202DS%20XL-c2185b)
+![Console](https://img.shields.io/badge/console-3DS%20%C2%B7%202DS%20%C2%B7%20New%203DS-c2185b)
 ![3D](https://img.shields.io/badge/3D%20slider-supported-7b1fa2)
 ![Toolchain](https://img.shields.io/badge/toolchain-devkitARM%20%2B%20citro3d-00897b)
 ![Game files](https://img.shields.io/badge/game%20files-not%20included-555555)
@@ -23,7 +23,7 @@ All four characters, all four acts, Ascension, Daily Climb, Custom and Endless r
 
 1. Build `sts3ds.cia` (below).
 2. Put it on the SD card.
-3. Install with FBI. Made for the New 3DS, New 3DS XL and New 2DS XL.
+3. Install with FBI. Runs best on the New 3DS, New 3DS XL and New 2DS XL. The older 3DS, 3DS XL and 2DS are supported but not yet tried on a real one: there the game keeps its speed but draws at 30 frames a second when it is busy, and colours are a little grainier.
 
 ## Controls
 

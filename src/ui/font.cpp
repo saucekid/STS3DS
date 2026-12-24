@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "font.h"
+#include "gfx/pace.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -51,6 +52,7 @@ const Glyph* nextGlyph(const FontData& fd, const char*& p, const char* end) {
 
 // One line (no '\n'), pen at whole pixels.
 void drawLine(const FontData& fd, const char* s, size_t n, float x, float y, float z, u32 col, bool outline) {
+    if (pace::dry) return;
     C2D_ImageTint t;
     if (g_shadowOff > 0) {   // the font's drop shadow: the fill in black, down-right, under everything
         C2D_PlainImageTint(&t, (u32)(u8)(((col >> 24) & 0xFF) * g_shadowA) << 24, 1.0f);
@@ -161,6 +163,7 @@ float textWidth(Font f, const char* s) {
 }
 
 void drawText(Font f, const char* s, float x, float y, float z, u32 col, int align, bool outline) {
+    if (pace::dry) return;
     const FontData& fd = g_f[f];
     if (!fd.ok || !s) return;
     const char* p = s;
@@ -177,6 +180,7 @@ void drawText(Font f, const char* s, float x, float y, float z, u32 col, int ali
 // Centred on the string's ink rather than its line box: from the first glyph's left ink to the last one's right ink,
 // and from the highest ink top to the lowest ink bottom. For numbers in badges (the energy orb, block).
 void drawTextInkCentred(Font f, const char* s, float cx, float cy, float z, u32 col, float scale, bool outline) {
+    if (pace::dry) return;
     const FontData& fd = g_f[f];
     if (!fd.ok || !s || !*s) return;
     size_t n = std::strlen(s);
@@ -194,6 +198,7 @@ void drawTextInkCentred(Font f, const char* s, float cx, float cy, float z, u32 
 }
 
 void drawTextScaled(Font f, const char* s, float x, float cy, float z, u32 col, float scale, bool outline) {
+    if (pace::dry) return;
     const FontData& fd = g_f[f];
     if (!fd.ok || !s) return;
     if (scale > 0.995f && scale < 1.005f) { drawText(f, s, x, cy - (fd.asc + fd.desc) / 2.0f, z, col, 1, outline); return; }

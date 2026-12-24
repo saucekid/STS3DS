@@ -1,4 +1,5 @@
 #include "gfx/spine_render.h"
+#include "gfx/pace.h"
 #include <citro2d.h>
 #include <tex3ds.h>
 #include <algorithm>
@@ -67,13 +68,36 @@ static Thread g_worker = nullptr; static LightEvent g_work; static std::atomic<b
 static LightLock g_queueLock; static std::vector<SpineAsset*> g_queue;
 void spineFini() {
     if (g_worker) { g_workRun = false; LightEvent_Signal(&g_work); threadJoin(g_worker, U64_MAX); threadFree(g_worker); g_worker = nullptr; g_queue.clear(); }
-    for (auto& a : g_assets) if (a->ok) C3D_TexDelete(&a->tex);
+    for (auto& a : g_assets) if (a->ok && !a->out) C3D_TexDelete(&a->tex);
     g_assets.clear();
     for (int i = 0; i < 2; i++) { if (g_verts[i]) linearFree(g_verts[i]); if (g_idx[i]) linearFree(g_idx[i]); g_verts[i] = nullptr; g_idx[i] = nullptr; }
     if (g_dvlb) { shaderProgramFree(&g_prog); DVLB_Free(g_dvlb); g_dvlb = nullptr; }
 }
 
-void spineBeginFrame() { g_buf ^= 1; g_vUsed = g_iUsed = 0; }
+static u32 g_frame = 0;
+static bool upload(const SpineAsset& a, const std::string& t3x) {
+    Tex3DS_Texture t = Tex3DS_TextureImport(t3x.data(), t3x.size(), &a.tex, nullptr, false);
+    if (!t) return false;
+    Tex3DS_TextureFree(t);
+    pace::shrink(&a.tex);
+    C3D_TexSetFilter(&a.tex, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetWrap(&a.tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    a.out = false; a.drawn = g_frame;
+    return true;
+}
+void spinePurge() { for (auto& a : g_assets) if (a->state == 3 && a->ok && !a->out) { C3D_TexDelete(&a->tex); a->out = true; } }
+void spineBeginFrame() {
+    if (pace::dry) return;
+    g_buf ^= 1; g_vUsed = g_iUsed = 0; g_frame++;
+    if (!pace::small) return;
+    // Small memory: past 3 MB of textures, the one drawn longest ago goes (not within two seconds: the GPU is done with it)
+    size_t sum = 0; const SpineAsset* old = nullptr;
+    for (auto& a : g_assets) if (a->state == 3 && a->ok && !a->out) {
+        sum += a->tex.size;
+        if (g_frame - a->drawn > 120 && (!old || a->drawn < old->drawn)) old = a.get();
+    }
+    if (old && (sum > 3 * 1024 * 1024 || pace::tight())) { C3D_TexDelete(&old->tex); old->out = true; }
+}
 
 const char* g_lastFail = nullptr;
 const char* spineLastFail() { return g_lastFail; }
@@ -88,12 +112,7 @@ static void readAsset(SpineAsset& a) {
 static void finishAsset(SpineAsset& a) {
     if (a.parsed) {
         a.fail = "tex";
-        if (Tex3DS_Texture t = Tex3DS_TextureImport(a.t3x.data(), a.t3x.size(), &a.tex, nullptr, false)) {
-            Tex3DS_TextureFree(t);
-            C3D_TexSetFilter(&a.tex, GPU_LINEAR, GPU_LINEAR);
-            C3D_TexSetWrap(&a.tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-            a.ok = true; a.fail = nullptr;
-        }
+        if (upload(a, a.t3x)) { a.ok = true; a.fail = nullptr; }
     }
     std::string().swap(a.t3x);
     a.state = 3; g_lastFail = a.fail;
@@ -143,7 +162,9 @@ const SpineAsset* spineAsset(const char* name) {
 static int g_epoch = 0;
 int spineEpoch() { return g_epoch; }
 void spineDraw(const spine::Skeleton& sk, const SpineAsset& asset, float x, float y, float scale, const SpineTint& tint) {
-    if (!g_dvlb) return;
+    if (!g_dvlb || pace::dry) return;
+    asset.drawn = g_frame;
+    if (asset.out) { std::string t; if (!readFile("romfs:/spine/" + asset.name + ".t3x", t) || !upload(asset, t)) return; }
     const auto& items = sk.drawList();
     Vertex* vb = g_verts[g_buf]; u16* ib = g_idx[g_buf];
     // Texture v: tex3ds puts the image's top row at v = 1 (and pads the page to a power of two: none, it is one).

@@ -154,6 +154,10 @@ CFLAGS	+=	$(if $(and $(filter 1,$(dev)),$(filter 1,$(textaudit))),-DSTS3DS_TEXTA
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++20 -Wno-psabi
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections
+# The graphics calls that src/gfx/pace.cpp and lowmem.cpp stand in front of (for an Old 3DS)
+WRAPS	:=	C2D_DrawImage C2D_DrawTriangle C2D_DrawRectangle C2D_DrawEllipse C2D_Flush C2D_Prepare C2D_TargetClear C2D_SceneSize \
+		C3D_FrameBegin C3D_FrameEnd C3D_FrameDrawOn C3D_FrameBufClear C2D_SpriteSheetLoad
+LDFLAGS	+=	$(foreach w,$(WRAPS),-Wl,--wrap=$(w))
 
 LIBS	:= -lcitro2d -lcitro3d -lvorbisidec -logg -lctru -lm
 LIBDIRS	:= $(CTRULIB) $(PORTLIBS)

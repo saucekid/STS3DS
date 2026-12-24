@@ -30,6 +30,7 @@ void setMusicGain(float g);   // MUSIC_VOLUME * MASTER_VOLUME, for playMusicVol
 void ambience(const char* key);
 void ambienceFadeOut();
 void ambienceStop();
+void purge();                    // small memory: every sound that is not playing goes
 void update();                // once a frame: keeps the loop's pieces queued
 
 } // namespace sfx

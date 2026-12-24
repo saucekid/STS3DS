@@ -3,6 +3,7 @@
 #include <citro3d.h>
 #include <sys/stat.h>
 #include <cstdio>
+#include "gfx/pace.h"
 #include "ui/proto.h"
 
 extern "C" {
@@ -14,6 +15,7 @@ u32 __ctru_heap_size = 12 * 1024 * 1024;
 int main() {
     bool isNew = false; APT_CheckNew3DS(&isNew);
     if (isNew) osSetSpeedupEnable(true);   // 804 MHz + L2 (the CIA also asks for it in the .rsf)
+    pace::init(isNew);                     // an Old 3DS (2DS): 268 MHz and 64 MB, which hold the game as it is; see pace.h
     // An installed title asks for the 124 MB mode in its exheader, but a New 3DS only applies it when the system itself
     // launches the title. Relaunch once through the system; a flag on the SD card stops a loop if that still gets the
     // small mode. A .3dsx can't be relaunched this way and keeps what the launcher gave it.
