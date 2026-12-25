@@ -23,7 +23,7 @@ All four characters, all four acts, Ascension, Daily Climb, Custom and Endless r
 
 1. Build `sts3ds.cia` (below).
 2. Put it on the SD card.
-3. Install with FBI. Runs best on the New 3DS, New 3DS XL and New 2DS XL. The older 3DS, 3DS XL and 2DS are supported but not yet tried on a real one: there the game keeps its speed but draws at 30 frames a second when it is busy, and some art is more compressed.
+3. Install with FBI or <a href="https://github.com/ankushKun/3dsDL">3dsdl</a>. Runs best on the New 3DS, New 3DS XL and New 2DS XL. The older 3DS, 3DS XL and 2DS are supported but not yet tried on a real one: there the game keeps its speed but draws at 30 frames a second when it is busy, and some art is more compressed.
 
 ## Controls
 
