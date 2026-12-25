@@ -7,6 +7,7 @@
 #pragma once
 #include <3ds.h>
 #include <citro3d.h>
+#include <string>
 namespace pace {
 extern bool dry;                 // this step is not drawn: the calls listed in the Makefile's WRAPS do nothing
 extern int rate;                 // steps a drawn frame: 1, or 2 at 30 frames a second
@@ -18,6 +19,7 @@ extern double ms[3]; extern int n[2];
 void init(bool isNew);
 bool tight();                    // small memory, and little of it left: the caches let go of what was used longest ago
 void toVram(C3D_Tex* t);         // small memory: a texture that stays for good into the video memory, where it fits
+std::string lowPath(const char* path);   // small memory: the sheet's copy in romfs/low, or empty
 void shrink(C3D_Tex* t);         // where memory is small: a 32-bit texture to 16 bits
 void step();                     // at the top of the main loop: decides `dry`
 }

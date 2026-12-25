@@ -1,5 +1,6 @@
-// Small memory (an Old 3DS's 64 MB; the New 3DS's 124 MB never comes here): a 32-bit texture is kept at 16 bits a texel
-// once loaded, which halves nearly all the art. The kind is picked by what the picture holds:
+// Small memory (an Old 3DS's 64 MB; the New 3DS's 124 MB never comes here). Nearly every sheet has a copy for it in
+// romfs/low (ETC1A4, 8 bits a texel; tools/pack_proto.py convert), loaded in its place. A 32-bit sheet without one is
+// kept at 16 bits a texel once loaded, the kind picked by what the picture holds:
 //   only white to black (the fonts)  LA8: nothing lost
 //   no clear pixels (backdrops)      RGB565
 //   next to no half-clear ones       RGBA5551 (the map's parchment)
@@ -9,6 +10,7 @@
 #include "audio/sfx.h"
 #include <3ds.h>
 #include <citro2d.h>
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
@@ -28,6 +30,15 @@ void toVram(C3D_Tex* t) {
     *t = v;
 }
 
+std::string lowPath(const char* path) {
+    if (!small || std::strncmp(path, "romfs:/", 7)) return {};
+    const std::string p = std::string("romfs:/low/") + (path + 7);
+    FILE* f = std::fopen(p.c_str(), "rb");
+    if (!f) return {};
+    std::fclose(f);
+    return p;
+}
+
 void shrink(C3D_Tex* t) {
     if (!small || !t || !t->data || t->fmt != GPU_RGBA8 || t->maxLevel) return;
     const u32 n = (u32)t->width * t->height; const u32* s = (const u32*)t->data;   // 0xRRGGBBAA, in the GPU's tiled order
@@ -44,7 +55,7 @@ void shrink(C3D_Tex* t) {
     if (!C3D_TexInit(&o, t->width, t->height, grey ? GPU_LA8 : solid ? GPU_RGB565 : sharp ? GPU_RGBA5551 : GPU_RGBA4)) return;   // no room beside it: as it was
     u16* d = (u16*)o.data;
     // Bayer's 4 x 4 thresholds along the tile's own (Morton) order, 0 to 254; and v (0-255) to `top` levels by one
-    static const u8 kBayer[16] = {8, 136, 200, 72, 40, 168, 232, 104, 248, 120, 56, 184, 216, 88, 24, 152};
+    static const u8 kBayer[16] = {8, 136, 200, 72, 40, 168, 232, 104, 56, 184, 248, 120, 24, 152, 216, 88};
     static u8 lut4[16][256], lut5[16][256], lut6[16][256]; static bool made = false;
     if (!made) {
         made = true;
@@ -70,10 +81,12 @@ void shrink(C3D_Tex* t) {
 // Every sheet the UI loads comes through here (-Wl,--wrap, see the Makefile)
 extern "C" C2D_SpriteSheet __real_C2D_SpriteSheetLoad(const char* path);
 extern "C" C2D_SpriteSheet __wrap_C2D_SpriteSheetLoad(const char* path) {
+    const std::string low = pace::lowPath(path);
+    if (!low.empty()) path = low.c_str();
     C2D_SpriteSheet sh = __real_C2D_SpriteSheetLoad(path);
     if (!sh && pace::small) { sfx::purge(); sh = __real_C2D_SpriteSheetLoad(path); }   // no room: the sounds go first
-    // The acts' rooms stay as they are: dark and wide, they show the grain most, and there is room for them
-    for (const char* k : {"/scene.t3x", "/city.t3x", "/beyond.t3x"}) if (std::strstr(path, k)) return sh;
+    // The main sheet, the character and the acts' rooms stay as they are: always on screen, and there is room for them
+    for (const char* k : {"/sprites.t3x", "/char_", "/scene.t3x", "/city.t3x", "/beyond.t3x"}) if (std::strstr(path, k)) return sh;
     if (sh && pace::small && C2D_SpriteSheetCount(sh)) pace::shrink(C2D_SpriteSheetGetImage(sh, 0).tex);
     return sh;
 }

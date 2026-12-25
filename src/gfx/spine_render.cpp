@@ -75,6 +75,10 @@ void spineFini() {
 }
 
 static u32 g_frame = 0;
+static bool readTex(const std::string& name, std::string& out) {   // small memory: its copy in romfs/low
+    const std::string p = "romfs:/spine/" + name + ".t3x", low = pace::lowPath(p.c_str());
+    return readFile(low.empty() ? p : low, out);
+}
 static bool upload(const SpineAsset& a, const std::string& t3x) {
     Tex3DS_Texture t = Tex3DS_TextureImport(t3x.data(), t3x.size(), &a.tex, nullptr, false);
     if (!t) return false;
@@ -105,7 +109,7 @@ const char* spineLastFail() { return g_lastFail; }
 static void readAsset(SpineAsset& a) {
     const std::string base = "romfs:/spine/" + a.name; std::string js, at;
     a.fail = !readFile(base + ".json", js) ? "json read" : !readFile(base + ".atlas", at) ? "atlas read" : !a.atlas.parse(at.data(), at.size()) ? "atlas parse"
-           : !a.data.load(js.data(), js.size(), a.atlas) ? "json load" : !readFile(base + ".t3x", a.t3x) ? "tex" : nullptr;
+           : !a.data.load(js.data(), js.size(), a.atlas) ? "json load" : !readTex(a.name, a.t3x) ? "tex" : nullptr;
     a.parsed = !a.fail;
 }
 // The texture (linear memory and the GPU's formats: the main thread's)
@@ -164,7 +168,7 @@ int spineEpoch() { return g_epoch; }
 void spineDraw(const spine::Skeleton& sk, const SpineAsset& asset, float x, float y, float scale, const SpineTint& tint) {
     if (!g_dvlb || pace::dry) return;
     asset.drawn = g_frame;
-    if (asset.out) { std::string t; if (!readFile("romfs:/spine/" + asset.name + ".t3x", t) || !upload(asset, t)) return; }
+    if (asset.out) { std::string t; if (!readTex(asset.name, t) || !upload(asset, t)) return; }
     const auto& items = sk.drawList();
     Vertex* vb = g_verts[g_buf]; u16* ib = g_idx[g_buf];
     // Texture v: tex3ds puts the image's top row at v = 1 (and pads the page to a power of two: none, it is one).

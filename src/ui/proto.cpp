@@ -5478,13 +5478,18 @@ struct Screen {
         const float oy = top ? 0 : 240 + kScreenGap, w = top ? 400 : 320;
         const u32 fc = fadeRgb();
         if (wipe.on && wipe.a > 0 && wipe.delay <= 0) {
+            // The band and the block meet on a whole pixel and don't overlap, and the band starts at the middle of its first
+            // row of texels: half clear there, or doubled, the seam was a thin line across the screen
             C2D_Image im = img(g_sheet, spr::vfx_wipe_fader);
+            Tex3DS_SubTexture cut = *im.subtex;
+            if (!Tex3DS_SubTextureRotated(&cut)) cut.top -= 0.5f / im.tex->height; else cut.left += (cut.right > cut.left ? 0.5f : -0.5f) / im.tex->width;
+            im.subtex = &cut;
             const float hb = 388 * 240.0f / 1080, Hs = 240 * 2 + kScreenGap;
             float yb = -hb + (Hs + 2 * hb) * ease::pow3In(wipe.dur);   // the band's foot, measured up from the bottom
-            float bandTop = Hs - (yb + hb) - oy;
+            const float bandTop = std::floor(Hs - (yb + hb) - oy + 0.5f);
             C2D_ImageTint t; C2D_PlainImageTint(&t, (fc & 0x00FFFFFF) | ((u32)(255 * wipe.a) << 24), 1);
             C2D_DrawImageAt(im, -8, bandTop, 0.996f, &t, (w + 16) / im.subtex->width, hb / im.subtex->height);
-            if (bandTop + 1 > 0) C2D_DrawRectSolid(-8, 0, 0.996f, w + 16, std::min(240.0f, bandTop + 1), (fc & 0x00FFFFFF) | ((u32)(255 * wipe.a) << 24));
+            if (bandTop > 0) C2D_DrawRectSolid(-8, 0, 0.996f, w + 16, std::min(240.0f, bandTop), (fc & 0x00FFFFFF) | ((u32)(255 * wipe.a) << 24));
         }
         if (fadeA > 0) C2D_DrawRectSolid(-8, 0, 0.998f, w + 16, 240, (fc & 0x00FFFFFF) | ((u32)(255 * fadeA) << 24));
     }
@@ -11318,7 +11323,7 @@ int run() {
 #endif
         if (devMenu.timing) { char b[112]; std::snprintf(b, sizeof b, "cpu %.1f ms  frame %.1f ms x%d  lin %.1fM heap %.1fM  %s", cpuMs, frameMs, pace::rate, linearSpaceFree() / 1048576.0, mallinfo().uordblks / 1048576.0, s->encounter); drawText(F_TINY, b, 4, 4, 0.95f, C(120, 255, 120)); }
 #if defined(STS3DS_DEV) && defined(STS3DS_WALK)
-        { char b[96]; std::snprintf(b, sizeof b, "linear %u K  vram %u K  spine %s", (unsigned)(linearSpaceFree() >> 10), (unsigned)(vramSpaceFree() >> 10),
+        if (!dev::clean) { char b[96]; std::snprintf(b, sizeof b, "linear %u K  vram %u K  spine %s", (unsigned)(linearSpaceFree() >> 10), (unsigned)(vramSpaceFree() >> 10),
               gfx::spineLastFail() ? gfx::spineLastFail() : "ok"); drawText(F_TINY, b, 4, 16, 0.99f, C(120, 255, 120)); }
 #endif
 #if defined(STS3DS_DEV)

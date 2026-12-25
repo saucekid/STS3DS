@@ -6,6 +6,7 @@ the game's own frame layers (bg + portrait + frame + banner + orb), at hand size
 game: git-ignored, never published. Needs pillow + numpy (tools/requirements.txt)."""
 import os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+import numpy as np
 from PIL import Image, ImageFilter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spine_pose as sp
@@ -14,6 +15,31 @@ TEX3DS = os.environ.get("TEX3DS", "C:/devkitPro/tools/bin/tex3ds.exe")
 # The conversions run eight at a time beside the drawing; main's end waits for them all and raises the first failure.
 # Each call's inputs must be its own files (the characters' shared char.t3s is converted in line instead).
 _pool, _jobs = ThreadPoolExecutor(8), []
+# Beside each sheet a copy for the consoles with 64 MB (an Old 3DS: src/gfx/lowmem.cpp), at romfs/low/<the same path>: the
+# same picture and places as ETC1A4, a quarter of the size. Not the fonts and the acts' rooms, which keep their own there.
+def convert(args, cwd):
+    out = args[args.index("-o") + 1].replace("\\", "/"); at = out.rfind("/romfs/")
+    if at < 0 or os.path.basename(out) in ("fonts.t3x", "scene.t3x", "city.t3x", "beyond.t3x", "sprites.t3x"):
+        subprocess.check_call(args, cwd=cwd); return
+    low = out[:at] + "/romfs/low/" + out[at + 7:]; png = out[:at] + "/build/low/" + out[at + 7:-4].replace("/", "_") + ".png"
+    os.makedirs(os.path.dirname(low), exist_ok=True); os.makedirs(os.path.dirname(png), exist_ok=True)
+    subprocess.check_call(args + ["-p", png], cwd=cwd)                  # the finished sheet as a picture
+    im = np.asarray(Image.open(png).convert("RGBA")).astype("f4")
+    if "/spine/" not in out:                                            # (premultiplied: black outside is right)
+        rgb, known = im[..., :3] * (im[..., 3:] > 0), (im[..., 3] > 0).astype("f4")
+        for _ in range(6):                                              # a block's colours are shared: the art's run on past its edges
+            if known.all(): break
+            p, k = np.pad(rgb, ((1, 1), (1, 1), (0, 0))), np.pad(known, 1)
+            s = sum(np.roll(p, d, (0, 1)) for d in ((0, 1), (0, -1), (1, 0), (-1, 0)))[1:-1, 1:-1]
+            n = sum(np.roll(k, d, (0, 1)) for d in ((0, 1), (0, -1), (1, 0), (-1, 0)))[1:-1, 1:-1]
+            new = (known == 0) & (n > 0); rgb[new] = s[new] / n[new][:, None]; known[new] = 1
+        im = np.dstack([rgb, im[..., 3]])
+    Image.fromarray(np.clip(im, 0, 255).astype("u1"), "RGBA").save(png)
+    subprocess.check_call([TEX3DS, "-f", "etc1a4", "-q", "high", "-z", "auto", "-o", low, png])
+    a, b = open(out, "rb").read(), open(low, "rb").read()               # its own header and places, the new texels
+    na, nb = a[0] | a[1] << 8, b[0] | b[1] << 8
+    assert a[2] == b[2] and b[3] == 13, "%s: %r %r" % (out, a[:5], b[:5])
+    open(low, "wb").write(a[:3] + b[3:5] + a[5:5 + 12 * na] + b[5 + 12 * nb:])
 def tex3ds(args, cwd=None):
     # A clear pixel round every sprite of a sheet: turned, stretched or smoothed, one drew slivers of its neighbours along
     # its edges (dotted lines circling Hexaghost). Not the map (it would double in size), the fonts and the cards' art:
@@ -21,7 +47,7 @@ def tex3ds(args, cwd=None):
     if "-i" in args:
         sheet = args[args.index("-i") + 1].replace("\\", "/")
         if os.path.basename(sheet) not in ("map.t3s", "mapbg.t3s", "fonts.t3s") and "/cards" not in sheet: args = args + ["--border", "transparent"]
-    _jobs.append(_pool.submit(subprocess.check_call, args, cwd=cwd))
+    _jobs.append(_pool.submit(convert, args, cwd))
 def tex3ds_wait():
     for j in _jobs: j.result()
 

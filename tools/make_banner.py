@@ -1,13 +1,13 @@
 """HOME Menu banner from the user's own copy of the game, built locally (never committed, never shipped).
 
   <out>/logo.png      the logo: the game's title logo, cropped
-  <out>/banner.gltf   the 3D banner (for pycgfx -> CGFX): the logo's letters cut out and extruded, a dark plate behind
-                      them, swaying on a 5 s loop, and its blue flame as two flickering layers
+  <out>/banner.gltf   the 3D banner (for pycgfx -> CGFX): the logo's letters cut out and extruded, swaying on a 5 s
+                      loop, and its blue flame as the logo's own flame, burning, and the title screen's wisps rising from it
   <out>/banner.png    a flat 256 x 128 fallback, for bannertool without pycgfx
   <out>/banner.wav    3 s of the title music
 
 Framed for the HOME Menu banner camera (pycgfx banner-camera.gltf: eye at y 1, z 44.8, 30 degree vertical FOV).
-Kept to the layout known to load on the console (see BR3DS): one opaque material with one 256 x 256 texture, three rigid
+Kept to the layout known to load on the console (see BR3DS): one opaque material with one 256 x 256 texture, rigid
 meshes on top-level nodes, each with its own track, no skinning, no mesh-less nodes, under 512 KB as CGFX.
 
 usage: python tools/make_banner.py <game assets> <out dir>
@@ -24,19 +24,27 @@ import sys
 import wave
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spine_pose as sp  # noqa: E402
 
 HEIGHT, CENTRE_Y = 14.0, 0.5     # the logo's height and middle: the HOME Menu's bars leave lines 40 to 212 of 240
-DEPTH, PLATE = 1.7, 0.8          # thickness of the letters and of the plate
+DEPTH = 2.2                      # thickness of the letters
 SWAY, BOB, PERIOD, LENGTH = 24, 0.25, 5.0, 10.0
 TEX = 256
 
 
-def load_logo(assets):   # with room round it for the plate
+def load_logo(assets):   # with a little room round it
     logo = Image.open(os.path.join(assets, "images/ui/title_logo/eng.png")).convert("RGBA")
     out = Image.new("RGBA", (logo.width + 40, logo.height + 40))
     out.alpha_composite(logo, (20, 20))
     return out
+
+
+def load_wisps(assets):   # LogoFlame's three
+    pages = sp.parse_atlas(os.path.join(assets, "vfx/vfx.atlas"))
+    return [sp.region_image(pages, os.path.join(assets, "vfx"), "buffVFX%d" % i)[0].convert("RGBA") for i in (1, 2, 3)]
 
 
 # ---- outlines of a mask, as polygons
@@ -173,8 +181,24 @@ def shapes(mask, step, eps, smallest):
     return out
 
 
+def run_on(logo, face):
+    """The logo's colours, run on past the edges of `face` (its letters) by up to some 30 pixels."""
+    rgb = np.asarray(logo, "f4")[..., :3]
+    known = (np.asarray(face.filter(ImageFilter.MinFilter(5))) > 0) & (rgb.max(axis=2) > 185)      # (not its dark flecks)
+    im = Image.fromarray(np.where(known[..., None], rgb, 0).astype("u1"))
+    w = Image.fromarray((known * 255).astype("u1"))
+    acc = np.where(known[..., None], rgb, 0)
+    for r in (1, 2, 4, 8, 16):
+        bw = np.asarray(w.filter(ImageFilter.GaussianBlur(r)), "f4")[..., None] / 255
+        fill = np.asarray(im.filter(ImageFilter.GaussianBlur(r)), "f4") / np.maximum(bw, 1e-3)
+        new = ~known & (bw[..., 0] > (.12 if r < 16 else .04))
+        acc[new] = np.clip(fill[new], 0, 255)
+        known |= new
+    return acc
+
+
 # ---- the model
-def build(logo):
+def build(logo, wisps):
     """The meshes as (name, where its node stands, positions, normals, uvs, triangles), and the texture."""
     a = np.asarray(logo, "f4")
     lum = a[..., :3].max(axis=2)
@@ -190,34 +214,32 @@ def build(logo):
 
     flame = [s for s in letters if cold(s[0])]
     letters = [s for s in letters if not cold(s[0])]
-    solid = face.copy()                              # the plate is the letters' own: the flame moves without one
-    for outer, _ in flame:
-        ImageDraw.Draw(solid).polygon([tuple(q) for q in outer], fill=0, outline=0, width=5)
-    grown = solid.filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.GaussianBlur(2)).point(lambda v: 255 * (v > 127))
-    plate = ImageChops.lighter(grown, ImageChops.offset(grown, 4, 6))
-    back = shapes(plate, 4, 1.2, 120)
-
-    box = plate.getbbox()
+    box = face.getbbox()
     size = max(box[2] - box[0], box[3] - box[1])
     scale = HEIGHT / (box[3] - box[1])
     cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
 
     # the texture: the logo's colours, run on past the letters' edges, with the side colours in an empty corner
-    rgb, known = a[..., :3].copy(), np.asarray(face.filter(ImageFilter.MinFilter(3))) > 0
-    im = Image.fromarray(np.where(known[..., None], rgb, 0).astype("u1"))
-    w = Image.fromarray((known * 255).astype("u1"))
-    acc = np.where(known[..., None], rgb, 0)
-    for r in (2, 4, 8, 16):
-        bw = np.asarray(w.filter(ImageFilter.GaussianBlur(r)), "f4")[..., None] / 255
-        fill = np.asarray(im.filter(ImageFilter.GaussianBlur(r)), "f4") / np.maximum(bw, 1e-3)
-        new = ~known & (bw[..., 0] > .02)
-        acc[new] = np.clip(fill[new], 0, 255)
-        known |= new
+    acc = run_on(logo, face)
     tex = Image.new("RGB", (size, size))
     tex.paste(Image.fromarray(acc.astype("u1")).crop((box[0], box[1], box[0] + size, box[1] + size)), (0, 0))
     tex = tex.resize((TEX, TEX), Image.LANCZOS)
+    blobs = []                                       # the wisps in its free corner, each cut out along its blue
+    for n, im in enumerate(wisps):
+        c = np.asarray(im, "f4")
+        blue = Image.fromarray((((c[..., 3] > 150) & (c[..., :3].max(axis=2) > 120)) * 255).astype("u1"))
+        spot = (142 + n * 36, TEX - 34)
+        ground = Image.new("RGBA", (im.width + 4, im.height + 4), (72, 160, 204, 255))
+        solid = im.copy()
+        solid.putalpha(blue)
+        ground.alpha_composite(solid, (2, 2))
+        tex.paste(ground.convert("RGB"), (spot[0] - 2, spot[1] - 2))
+        big = Image.new("L", (im.width * 8 + 32, im.height * 8 + 32))
+        big.paste(blue.resize((im.width * 8, im.height * 8), Image.BICUBIC), (16, 16))
+        outer = max(shapes(big, 4, 2.0, 60), key=lambda s: abs(area(s[0])))[0] / 8 - 2
+        blobs.append((outer, spot, im.width, im.height))
     d = ImageDraw.Draw(tex)
-    ramps = {"gold": ((92, 38, 4), (236, 150, 20)), "flame": ((6, 74, 110), (90, 226, 240)), "plate": ((12, 12, 18), (58, 60, 74))}
+    ramps = {"gold": ((92, 38, 4), (236, 150, 20)), "flame": ((6, 74, 110), (90, 226, 240))}
     at = {}
     for n, (name, (lo, hi)) in enumerate(ramps.items()):   # each a strip from shaded to lit
         y = TEX - 10 - n * 12
@@ -234,14 +256,12 @@ def build(logo):
         P.append(p), N.append(n), U.append(uv)
         return len(P) - 1
 
-    def extrude(parts, z1, z0, name, front, closed):   # front: 1 the logo's own picture, 2 the ramp by height
+    def extrude(parts, z1, z0, name, front, closed):   # front: a point's place in the texture
         for outer, holes in parts:
-            top, foot = outer[:, 1].min(), outer[:, 1].max()
             pts, tris = triangulate(outer, holes)
             faces = [(z1, 1)] + ([(z0, -1)] if closed else [])
             for z, nz in faces:
-                ids = [add(put(q, z), (0, 0, nz), ((q[0] - box[0]) / size, (q[1] - box[1]) / size) if front == 1 and nz > 0
-                           else uv_of(name, .15 + .6 * (q[1] - top) / (foot - top) if front == 2 else .45 if nz > 0 else .15)) for q in pts]
+                ids = [add(put(q, z), (0, 0, nz), front(q) if nz > 0 else uv_of(name, .15)) for q in pts]
                 for t in tris:
                     e = np.array([P[ids[k]][:2] for k in t])
                     I.extend(ids[k] for k in (t if (area(e) > 0) == (nz > 0) else t[::-1]))
@@ -268,20 +288,48 @@ def build(logo):
         for v in (P, N, U, I):
             v.clear()
 
-    mid = (DEPTH + PLATE) / 2
-    extrude(back, PLATE - mid, -mid, "plate", 0, True)
-    extrude(letters, DEPTH + PLATE - mid, PLATE - mid - .05, "gold", 1, False)
+    extrude(letters, DEPTH / 2, -DEPTH / 2, "gold", lambda q: ((q[0] - box[0]) / size, (q[1] - box[1]) / size), True)
     done("logo", (0, CENTRE_Y))
-    # the flame about its foot, so it stretches upwards; behind it a darker one, mirrored, that flickers out of step
+    # The flame, where the logo's stands, each part about its foot (FLAMES says how it burns) and its own thin slab, no two
+    # at one depth: the logo's own flame, more of it rising out behind, and the title screen's wisps (LogoFlame)
     pts = np.vstack([s[0] for s in flame])
-    at0[:] = [float(pts[:, 0].min() + pts[:, 0].max()) / 2, float(pts[:, 1].max())]
+    foot = np.array([float(pts[:, 0].min() + pts[:, 0].max()) / 2, float(pts[:, 1].max())])
+    at0[:] = foot
     where = ((at0[0] - cx) * scale, CENTRE_Y - (at0[1] - cy) * scale)
-    turned = [(np.stack([2 * at0[0] - q[:, 0], q[:, 1]], 1), []) for q, _ in flame]
-    extrude(flame, mid + .3, mid - .5, "flame", 1, True)
-    done("flame", where)
-    extrude(turned, mid - .6, mid - 1.3, "flame", 2, True)
-    done("flameback", where)
+    for k, (name, art, *_) in enumerate(FLAMES):
+        if art < 0:
+            flip = -1 if name.endswith("1") else 1
+            back = lambda q, f=flip: ((foot[0] + f * (q[0] - foot[0]) - box[0]) / size, (q[1] - box[1]) / size)
+            parts = [(np.stack([foot[0] + flip * (o[:, 0] - foot[0]), o[:, 1]], 1), []) for o, _ in flame]
+        else:
+            outer, spot, w, h = blobs[art]
+            back = lambda q, s=spot, w=w, h=h: ((s[0] + q[0] - foot[0] + w / 2) / TEX, (s[1] + q[1] - foot[1] + h) / TEX)
+            parts = [(outer - [w / 2, h] + foot, [])]
+        z = -.5 + 1.1 * k / len(FLAMES)
+        extrude(parts, z + .3, z - .05, "flame", back, True)
+        done(name, where)
     return meshes, tex
+
+
+# the flame's parts, back to front: name, art (-1 the logo's flame, else a wisp), size, turns of its life in a loop, where in
+# it it starts, how far it rises (in flame heights), its sway
+FLAMES = [("wisp%d" % i, i % 3, 1.15, 5 + i % 2, i / 5, 1.25, .30) for i in range(5)] + \
+         [("rise%d" % i, -1, 1.12, 8, i / 3, .5, .16) for i in range(3)] + [("flame", -1, 1.2, 0, 0, 0, 0)]
+
+
+def burn(part, T, high):   # one part's (across, up, x, y) over the loop
+    name, _, size, turns, start, rise, sway = part
+    if not turns:          # the flame itself stays: tall and thin against low and wide, in whole turns so the loop closes
+        wave_ = lambda n, p: np.sin(2 * math.pi * n * T / LENGTH + p)
+        e = .10 * wave_(9, 0) + .07 * wave_(16, 1)
+        return size * (1 - .7 * e), size * (1 + e), .03 * high * wave_(7, 0), 0 * T
+    u = (T / LENGTH * turns + start) % 1
+    lean = sway * high * u * np.sin(2 * math.pi * (u + start * 2))
+    if name.startswith("wisp"):                                           # out of the flame, up, and away to nothing
+        k = np.clip(np.minimum(u / .15, (1 - u) / .5), 0, 1)
+        return .02 + size * k, .02 + size * k, lean, high * (.35 + rise * u)
+    k = np.sin(np.pi * np.minimum(1, u ** .62)) ** .8                     # full at a third of its life
+    return .02 + size * k * (1 - .4 * u), .02 + size * k * (.85 + .4 * u), lean, high * rise * u ** 1.4
 
 
 def write_gltf(path, meshes, tex):
@@ -307,11 +355,8 @@ def write_gltf(path, meshes, tex):
     zero, one = np.zeros_like(sway), np.ones_like(sway)
     ti = acc(T, "SCALAR", minmax=True)
     rot = acc(np.stack([zero, np.sin(sway / 2), zero, np.cos(sway / 2)], 1).astype("f4"), "VEC4")
-    wave_ = lambda n, p: np.sin(n * turn + p)        # n whole turns a loop, so it closes
-    # flicker: tall and thin against low and wide (across, up), and a little side to side
-    tall = {"flame": .13 * wave_(11, 0) + .09 * wave_(17, 1) + .05 * wave_(29, 2),
-            "flameback": .16 * wave_(13, 3) + .11 * wave_(19, .5) + .06 * wave_(31, 4)}
-    size = {"flame": (1, 1), "flameback": (1.22, 1.14)}
+    tall = {p[0]: p for p in FLAMES}
+    high = max(float(np.ptp(m[2][:, 1])) for m in meshes if m[0] == "flame")
     nodes, gl, samplers, channels = [], [], [], []
     for k, (name, (x, y), P, N, U, I) in enumerate(meshes):
         assert len(P) < 65536
@@ -321,9 +366,9 @@ def write_gltf(path, meshes, tex):
             "indices": acc(I.astype("u2"), "SCALAR", 5123, target=34963), "material": 0}]})
         nodes.append({"mesh": k, "name": name, "translation": [x, y, 0]})
         if name in tall:
-            e, (sx, sy) = tall[name], size[name]
-            nodes[-1]["scale"] = [1.02 * sx, 0.98 * sy, 1]   # not 1: pycgfx would flag the bone's scale as fixed
-            grow, x = np.stack([sx * (1 - .6 * e), sy * (1 + e), one], 1), x + .06 * wave_(7, k)
+            sx, sy, dx, dy = burn(tall[name], T, high)
+            nodes[-1]["scale"] = [1.02, 0.98, 1]             # not 1: pycgfx would flag the bone's scale as fixed
+            grow, x, y = np.stack([sx, sy, one], 1), x + dx, y + dy
         else:
             grow = np.stack([one, one, one], 1)
         # The HOME Menu spins every banner one turn in 10 s about the vertical through the origin: the places are turned
@@ -389,7 +434,7 @@ def main():
     small.thumbnail((240, 122), Image.LANCZOS)
     flat.alpha_composite(small, ((256 - small.width) // 2, (128 - small.height) // 2))
     flat.convert("RGB").save(os.path.join(out, "banner.png"))
-    meshes, tex = build(logo)
+    meshes, tex = build(logo, load_wisps(assets))
     tex.save(os.path.join(out, "banner-texture.png"))
     write_gltf(os.path.join(out, "banner.gltf"), meshes, tex)
     make_sound(os.path.join(assets, "audio/music/STS_MenuTheme_NewMix_v1.ogg"), os.path.join(out, "banner.wav"))
