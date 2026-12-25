@@ -156,6 +156,10 @@ def library_order(decomp, cards):
         for cls in re.findall(r"\badd\(new (\w+)\(\)\);", body):
             if cls not in by_class: raise SystemExit("CardLibrary adds %s, which stage 1 did not parse" % cls)
             if by_class[cls] not in ids: ids.append(by_class[cls])   # a second put keeps the first position
+    return hash_order(ids)
+
+def hash_order(ids):
+    """the ids in the order a Java HashMap filled in this order iterates them"""
     cap = 16
     while len(ids) > cap * 0.75: cap *= 2
     bucket = lambda s: (java_hash(s) ^ (java_hash(s) >> 16)) & (cap - 1)

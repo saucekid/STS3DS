@@ -25,6 +25,7 @@
     int ftEnergyUse = 0, ftRelics = 0;         // TipTracker.energyUseCounter / relicCounter (this run: refresh)
     bool ftBellTip = true;                     // ProceedButton.callingBellCheck
     bool ftueUp() const { return ft.kind != FT_NONE; }
+    bool ftueShown() const { return ftueUp() || ftOut.kind != FT_NONE; }   // the one fading away as well
 
     // TipTracker.tips / neverShowAgain, in the profile's prefs. `make ftuedemo=N` keeps them in memory (all unseen).
 #if defined(STS3DS_DEV) && defined(STS3DS_FTUEDEMO)
@@ -257,6 +258,11 @@
         ftShadowed(F_BIG, label, x, std::floor(by - inkMid(F_BIG, 'H') + 0.5f), z + 0.002f, withAlpha(kGold, a));
     }
     void ftueDraw(bool top) {
+        if (!ftueShown()) return;
+        // Over everything drawn so far, whatever depth it was at (the act's title and the ribbons lie nearer than a
+        // tip): the depth goes back to a flat 0.9, the picture untouched.
+        additive(false); C2D_Flush(); C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
+        C2D_DrawRectSolid(-8, 0, 0.9f, 416, 240, C(0, 0, 0)); cutClear();
         if (ftOut.kind != FT_NONE) {                       // the closed one goes: fading, the panel sinking a little
             ftDraw(ftOut, top, ftOut.a * ftOut.a, true);
             if (!top && (ftOut.a -= 1.0f / 60 / 0.18f) <= 0) ftOut.kind = FT_NONE;

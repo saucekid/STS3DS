@@ -51,6 +51,9 @@ def main():
         if tier not in TIERS: sys.exit("gen_relics: unknown tier %s in %s" % (tier, cls))
         ls = re.search(r"LandingSound\.(\w+)\s*\)", src)
         rows.append((rid, cls, img, tier, COLORS[fn], desc_template(src, cls), LANDING.get(ls.group(1) if ls else "", "RELIC_DROP_CLINK")))
+    write(rows, outdir, cpp)
+
+def write(rows, outdir, cpp):
     ids = [r[0] for r in rows]
     if len(set(ids)) != len(ids): sys.exit("gen_relics: duplicate relic ids")
     os.makedirs(outdir, exist_ok=True)

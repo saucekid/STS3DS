@@ -1,0 +1,5 @@
+pillow==13.0.0
+numpy==2.5.5
+gltflib==1.0.13
+imageio-ffmpeg
+pyinstaller

@@ -11315,10 +11315,11 @@ int run() {
         stereo::set(0, 0);
         if (!s->unlockUp() && !s->finaleUp() && !s->deathUp()) s->liftDraw(true);
         s->settingsTop();
+        const bool tip = s->ftueShown();                                  // a tutorial goes over all text, these two too
+        if (tip) { if (!s->deathUp() && !s->finaleUp()) s->drawGameSaved(); achToastDraw(); }
         s->ftueDraw(true);
         s->drawTransition(true);
-        if (!s->deathUp() && !s->finaleUp()) s->drawGameSaved();          // topLevelEffects: over everything
-        achToastDraw();
+        if (!tip) { if (!s->deathUp() && !s->finaleUp()) s->drawGameSaved(); achToastDraw(); }   // topLevelEffects: over everything
 #if defined(STS3DS_DEV) && defined(STS3DS_TEXTAUDIT)
         s->runAudit(); s->drawAudit(true);
 #endif

@@ -40,7 +40,9 @@ Remap the buttons in Settings → Input Settings.
 
 ## Build
 
-Needs devkitPro (3DS), makerom, bannertool, Python 3, ffmpeg, and your own copy's extracted assets in `sts-assets/` and decompiled source in `sts/`.
+**The easy way:** `STS3DS-Builder.exe` (Windows). Open it, check that it found your Slay the Spire folder (Steam or GOG, version 2.3.4), and press Build. About ten minutes later you have `sts3ds.cia` and `sts3ds.3dsx`. It needs nothing else installed and contains no game files. To make the exe itself: `make dev=0`, then `python tools/builder/make_exe.py sts3ds.elf` (its packages are in `tools/builder/requirements.txt`).
+
+**From source:** needs devkitPro (3DS), makerom, bannertool, Python 3, ffmpeg, and your own copy's extracted assets in `sts-assets/` and decompiled source in `sts/`.
 
 ```
 python -m venv tools/.venv && tools/.venv/Scripts/pip install -r tools/requirements.txt

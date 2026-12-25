@@ -49,6 +49,12 @@ struct RestRoomUi : RoomUi {
     int pressI = -1, usedI = -1; float pressT = 0, usedT = -1, emberT = 0;
     struct Spark { float x, y, vx, vy, life, dur, size, sway; u8 g; };
     std::vector<Spark> embers, sparks;
+    // Once the fire is out (hidden: the top screen's flames and glow go, as the original's) the touch screen cools with
+    // it: the warm light dies back to a few coals, grey-blue dark comes in, the last embers burn away, and smoke curls
+    // up from the logs with ash drifting down.
+    struct Wisp { int spr; float x, y, vx, vy, rot, av, k, life, dur, sway; bool flip; };
+    std::vector<Wisp> wisps; std::vector<Spark> ash;
+    float cold = 0, coldT = 0, wispT = 0, ashT = 0;       // cold: 0 burning, 1 out
     static float backOut(float a) { const float c1 = 1.70158f, c3 = c1 + 1; float b = a - 1; return 1 + c3 * b * b * b + c1 * b * b; }
     float popIn(int i) const { return std::max(0.0f, std::min(1.0f, (t - 0.35f - 0.12f * i) / 0.35f)); }
 #if defined(STS3DS_DEV) && defined(STS3DS_RESTDEMO)
@@ -173,7 +179,29 @@ struct RestRoomUi : RoomUi {
         if (selected && !hidden && (hideTimer -= dt) < 0) hidden = true;
         if (pressT > 0) pressT = std::max(0.0f, pressT - dt);
         if (usedT >= 0) usedT += dt;
-        if ((emberT -= dt) < 0) {                          // embers: from the lower right, drifting up and left
+        cold = hidden ? std::min(1.0f, cold + dt / 1.4f) : std::max(0.0f, cold - dt / 0.5f);   // (Smith and Toke can be cancelled)
+        coldT = hidden ? coldT + dt : 0;
+        if (hidden && (wispT -= dt) < 0) {                 // thick at first, then a thin thread
+            const float fresh = std::max(0.0f, 1 - coldT / 5);
+            wispT = rnd(0.2f, 0.3f) - 0.08f * fresh;
+            const float d = rnd(4.5f, 6.5f);
+            wisps.push_back({rndi(2), rnd(170, 250), rnd(250, 270), rnd(-9, 5), rnd(-38, -26) - 14 * fresh, rnd(0, 6.28f), rnd(-0.35f, 0.35f), rnd(0.9f, 1.3f), d, d, rnd(0, 6.28f), rndi(1) != 0});
+        }
+        if (hidden && coldT > 0.8f && (ashT -= dt) < 0) {
+            ashT = rnd(0.25f, 0.5f); const float d = rnd(6, 9);
+            ash.push_back({rnd(-10, 330), -4, rnd(-6, 6), rnd(16, 30), d, d, rnd(0.9f, 1.8f), rnd(0, 6.28f), (u8)rnd(120, 175)});
+        }
+        for (size_t i = 0; i < wisps.size();) {
+            Wisp& w = wisps[i];
+            w.x += (w.vx + std::sin(t * 0.9f + w.sway) * 9) * dt; w.y += w.vy * dt; w.rot += w.av * dt; w.k += 0.38f * dt;
+            if ((w.life -= dt) < 0) { wisps[i] = wisps.back(); wisps.pop_back(); } else i++;
+        }
+        for (size_t i = 0; i < ash.size();) {
+            Spark& e = ash[i];
+            e.x += (e.vx + std::sin(t * 1.3f + e.sway) * 12) * dt; e.y += e.vy * dt;
+            if ((e.life -= dt) < 0) { ash[i] = ash.back(); ash.pop_back(); } else i++;
+        }
+        if (!hidden && (emberT -= dt) < 0) {               // embers: from the lower right, drifting up and left
             emberT = rnd(0.08f, 0.2f);
             embers.push_back({rnd(170, 330), 246, rnd(-28, -6), rnd(-48, -22), 0, rnd(2.5f, 4.5f), rnd(1.2f, 2.6f), rnd(0, 6.28f), (u8)rnd(110, 190)});
             embers.back().life = embers.back().dur;
@@ -492,15 +520,41 @@ struct RestRoomUi : RoomUi {
         soft(false);
     }
     // The touch screen's own ground: the room is on the top screen, so here only its warm dark (the campfire wall's
-    // brown, darker at the foot) and the fire's light coming in from the lower right, breathing with the glow.
+    // brown, darker at the foot) and the fire's light coming in from the lower right, breathing with the glow; cold once the fire is out.
     void drawBottomBackdrop() {
-        C2D_DrawRectangle(0, 0, 0.01f, 320, 240, C(44, 28, 22), C(44, 28, 22), C(18, 11, 9), C(18, 11, 9));
-        float a = hidden ? 0.5f : std::cos((float)(std::fmod(t * 1000 / 3, 360.0)) * 3.14159265f / 180) / 10 + 0.8f;
+        const float c = ease::fade(cold);
+        auto mix = [c](int r, int g, int b, int r2, int g2, int b2) { return C((u8)(r + (r2 - r) * c), (u8)(g + (g2 - g) * c), (u8)(b + (b2 - b) * c)); };
+        const u32 hi = mix(44, 28, 22, 29, 29, 36), lo = mix(18, 11, 9, 11, 11, 15);
+        C2D_DrawRectangle(0, 0, 0.01f, 320, 240, hi, hi, lo, lo);
+        float a = (std::cos((float)(std::fmod(t * 1000 / 3, 360.0)) * 3.14159265f / 180) / 10 + 0.8f) * (1 - c);
         C2D_ImageTint g; C2D_PlainImageTint(&g, C(255, 120, 40, (u8)(255 * 0.22f * a)), 1);
         additive(true);
         drawCentred(img(g_camp, spr::camp::smoke1), 330, 250, 0.015f, 0, &g, 4.5f, 3.5f);
         drawCentred(img(g_camp, spr::camp::smoke2), -20, 260, 0.016f, 0, &g, 2.5f, 2.0f);
+        if (c > 0) {                                       // the coals: low, breathing slowly, dimmer as they cool
+            const float glow = c * (0.30f + 0.35f * std::exp(-coldT / 4)) * (0.8f + 0.2f * std::sin(t * 1.7f));
+            C2D_ImageTint r; C2D_PlainImageTint(&r, C(205, 52, 20, (u8)(255 * glow * 0.5f)), 1);
+            drawCentred(img(g_camp, spr::camp::smoke1), 215, 268, 0.017f, 0, &r, 6.0f, 2.8f);
+            C2D_PlainImageTint(&r, C(255, 100, 36, (u8)(255 * glow * 0.35f)), 1);
+            drawCentred(img(g_camp, spr::camp::smoke1), 220, 268, 0.018f, 0, &r, 3.6f, 2.0f);
+        }
         additive(false);
+        if (!wisps.empty() || !ash.empty()) {
+            static const int kS[3] = {spr::camp::smoke1, spr::camp::smoke2, spr::camp::smoke3};
+            soft(true);
+            for (const Wisp& w : wisps) {
+                const float u = 1 - w.life / w.dur, al = std::min(1.0f, u * 6) * (1 - u) * 0.15f * c;
+                C2D_ImageTint ti; C2D_PlainImageTint(&ti, C(168, 170, 178, (u8)(255 * al)), 1);
+                drawCentred(img(g_camp, kS[w.spr]), w.x, w.y, 0.03f, w.rot, &ti, w.flip ? -w.k : w.k, w.k);
+            }
+            C2D_Image d = img(g_sheet, spr::vfx_blurDot2);
+            for (const Spark& e : ash) {
+                const float u = e.life / e.dur, al = std::min(1.0f, (1 - u) * 6) * std::min(1.0f, u * 3) * 0.6f * c, k = e.size * 2 / d.subtex->width;
+                C2D_ImageTint ti; C2D_PlainImageTint(&ti, C(e.g, e.g, (u8)(e.g + 10), (u8)(255 * al)), 1);
+                C2D_DrawImageAtRotated(d, e.x, e.y, 0.035f, 0, &ti, k, k);
+            }
+            soft(false);
+        }
         drawSparks(embers, 0.04f);
     }
     static void drawSparks(const std::vector<Spark>& v, float z) {
