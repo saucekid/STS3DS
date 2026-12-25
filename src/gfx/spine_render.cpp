@@ -175,6 +175,8 @@ void spineDraw(const spine::Skeleton& sk, const SpineAsset& asset, float x, floa
     struct Run { int first, count; spine::Blend blend; };
     Run runs[64]; int nRuns = 0;
     int v0 = g_vUsed, i0 = g_iUsed;
+    C3D_Mtx view; C2D_ViewSave(&view);                     // citro2d's view (the screen shake, a scrolled panel) moves these too
+    const C3D_FVec vx = view.r[0], vy = view.r[1];
     for (const spine::DrawItem& it : items) {
         const spine::Attachment& a = *it.attachment;
         int nIdx = a.type == spine::AttachmentType::Region ? 6 : (int)a.triangles.size();
@@ -186,8 +188,8 @@ void spineDraw(const spine::Skeleton& sk, const SpineAsset& asset, float x, floa
         int base = g_vUsed - v0;
         for (int k = 0; k < it.vertexCount; k++) {
             Vertex& v = vb[g_vUsed++];
-            v.x = x + sk.world[(it.firstVertex + k) * 2] * scale * tint.flipX;
-            v.y = y - sk.world[(it.firstVertex + k) * 2 + 1] * scale;
+            const float px = x + sk.world[(it.firstVertex + k) * 2] * scale * tint.flipX, py = y - sk.world[(it.firstVertex + k) * 2 + 1] * scale;
+            v.x = vx.x * px + vx.y * py + vx.w; v.y = vy.x * px + vy.y * py + vy.w;
             v.z = g_depth;
             v.u = a.uvs[k * 2]; v.v = 1.0f - a.uvs[k * 2 + 1];
             v.color = col;

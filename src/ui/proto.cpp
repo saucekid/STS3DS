@@ -889,7 +889,7 @@ void load() {
     for (char& ch : fight) if (ch == '_') ch = ' ';
 #ifdef STS3DS_DEVFILE
     if (FILE* f = std::fopen("sdmc:/sts3ds_dev.txt", "r")) {
-        char l[128];
+        char l[512];
         while (std::fgets(l, sizeof l, f)) {
             char* e = std::strchr(l, '='); if (!e) continue;
             *e++ = 0; e[std::strcspn(e, "\r\n")] = 0; const std::string k = l; const int v = std::atoi(e);
@@ -2368,8 +2368,12 @@ struct Screen {
         cardPoof(200, 120, 0.785f); sfx::play("CARD_OBTAIN");
         ghosts.push_back(makeSoul(k, 200, 120, 96 * 0.75f, 0, 3));
     }
-    // Why a card can't be played, in AbstractCard.hasEnoughEnergy's order (its cantUseMessage)
+    // Why a card can't be played, in the order of its canUse and AbstractCard.hasEnoughEnergy (its cantUseMessage)
     std::string cantUseText(const Card* k) {
+        auto is = [&](const char* id) { return !std::strcmp(k->def->id, id); };
+        auto own = [&](const char* id) { for (auto& e : spr::kCardDescs) if (!std::strcmp(e.id, id)) return e.ext[0]; return spr::kCantUse[3]; };
+        if (is("Reflex") || is("Tactician")) return own(k->def->id);
+        if ((k->type == CardType::Status || k->type == CardType::Curse) && k->costForTurn < -1) return spr::kCantUse[3];
         if (c->turnHasEnded) return spr::kCantUse[0];
         for (auto& p : c->player.powers) if (!p->canPlayCard(*k)) return spr::kCantUse[3];
         if (c->player.hasPower("Entangled") && k->type == CardType::Attack) return spr::kCantUse[1];
@@ -2381,7 +2385,13 @@ struct Screen {
                 }
                 return spr::kCantUse[3];
             }
-        if (!std::strcmp(k->def->id, "SignatureMove") && k->costForTurn <= c->energy) return spr::kSignatureMoveText[0];
+        if (k->type != CardType::Curse && blightN(BL_MAZE) >= kMazeCards) return std::string(spr::kBlights[BL_MAZE].desc[2]) + std::to_string(kMazeCards) + spr::kBlights[BL_MAZE].desc[1];
+        if (c->cardsPlayedThisTurn.size() >= 3) for (const Card* h : c->hand) if (!std::strcmp(h->def->id, "Normality")) return own("Normality");
+        if (k->costForTurn <= c->energy || k->freeToPlay(*c)) {
+            if (is("SignatureMove")) return spr::kSignatureMoveText[0];
+            if (is("Clash") || is("Secret Technique") || is("Secret Weapon")) return own(k->def->id);
+            if (is("Grand Finale")) for (auto& e : spr::kCardDescs) if (is(e.id)) return e.upDesc;
+        }
         return spr::kCantUse[2];
     }
     // The eggs' onPreviewObtainCard: a card on offer (rewards, the shop, The Library, Match and Keep) shows upgraded, once.
@@ -4554,7 +4564,7 @@ struct Screen {
         C2D_DrawRectSolid(-8, 0, 0.94f, 416, 240, C(0, 0, 0, (u8)(110 * a)));   // port: a light dim so the words read
         setOutlineColor(C(0, 0, 0)); ui::setShadow(1, 0.5f);
         float fit = std::min(1.0f, 384.0f / std::max(1.0f, textWidth(F_BOLD, gsel.tip.c_str())));   // one line, as the game's
-        drawTextScaled(F_BOLD, gsel.tip.c_str(), 200, 56, 0.95f, withAlpha(kCream, a), fit);
+        drawTextScaled(F_BOLD, gsel.tip.c_str(), 200, g_rules.blights.empty() ? 56 : 76, 0.95f, withAlpha(kCream, a), fit);
         setOutlineColor(0); ui::setShadow(0, 0);
         const int n = (int)gsel.picked.size();
         if ((int)handPickX.size() != n) handPickX.resize(n, 200);
@@ -4602,9 +4612,9 @@ struct Screen {
         // the tip, and under it what is picked so far (or, to be confirmed, what is coming)
         std::vector<Card*> show;
         if (gsel.justConfirm) show = gsel.pool; else if (gsel.need > 1) for (int d : gsel.picked) show.push_back(const_cast<Card*>(gselCard(d)));
-        const float tipY = gsel.justConfirm || gsel.need > 1 ? 56 : 84, cntY = tipY + 30;
+        const float tipY = gsel.justConfirm || gsel.need > 1 ? g_rules.blights.empty() ? 56 : 74 : 84, cntY = tipY + 30;
         ui::drawWrapped(F_BIG, gsel.tip.c_str(), 40, tipY, 320, 0.95f, C(255, 237, 167), 1);
-        showCards(show, 200, 116, 0.951f, 76, 384, a);
+        showCards(show, 200, g_rules.blights.empty() ? 116 : 124, 0.951f, 76, 384, a);   // under the blights' row
         if (gsel.justConfirm) {}
         else if (gsel.anyNumber) {
             char b[32]; std::snprintf(b, sizeof b, "%d", (int)gsel.picked.size());
@@ -4948,6 +4958,7 @@ struct Screen {
             const int fast = charstat::get("FAST_VICTORY");
             if (fast == 0 || (int)run.playtime < fast) charstat::put("FAST_VICTORY", (int)run.playtime);
         } else if (!actDone) { charstat::add("LOSE_COUNT"); charstat::put("WIN_STREAK", 0); }
+        if (!won && !actDone && run.standard() && run.act > 3 && charstat::get("WIN_COUNT") == 0) charstat::add("WIN_COUNT");   // incrementVictoryIfZero: lost in The Ending, Act 3 beaten
         charstat::add("PLAYTIME", (int)run.playtime);
         if (!run.trial && !run.seedSet && !run.endless) charstat::atLeast("HIGHEST_SCORE", runScore(won));   // canUploadLeaderboards
         dailyOver();
@@ -9470,7 +9481,8 @@ struct Screen {
         std::vector<int> heals; c->player.healLog = &heals;
         relicEndBattle(*c);                                     // Meat on the Bone, before onVictory
         for (int i = 0; i < (int)c->relics.size(); i++) relicOnVictory(*c, i);
-        for (size_t i = 0; i < c->player.powers.size(); i++) c->player.powers[i]->onVictory(*c);   // AbstractPlayer.onVictory: then the powers
+        if (BlightState* z = blight(BL_MAZE)) z->counter = -1;  // AbstractPlayer.onVictory: the blights (TimeMaze.onVictory), then the powers
+        for (size_t i = 0; i < c->player.powers.size(); i++) c->player.powers[i]->onVictory(*c);
         for (int i = 0; i < (int)c->relics.size() && i < (int)run.relics.size() && i < (int)c->relicCounter.size(); i++)
             run.relics[i].counter = c->relicCounter[i];          // the counters the fight moved (Pen Nib, Nunchaku ...) stay
         for (auto& e : c->events) relicEvent(e);

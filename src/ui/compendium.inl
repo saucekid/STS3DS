@@ -170,8 +170,8 @@ void compInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
             compPress = -1;
             if (s.retPress) { s.retPress = false; if (Screen::onReturn(lastX, lastY)) { compBack(); return; } }
         }
-        if (down & KEY_DLEFT) { compFocus = std::max(0, (compFocus < 0 ? 1 : compFocus) - 1); sfx::play("UI_HOVER", 0.5f); }
-        if (down & KEY_DRIGHT) { compFocus = std::min(panN() - 1, (compFocus < 0 ? (compKind == 1 ? 0 : 1) : compFocus) + 1); sfx::play("UI_HOVER", 0.5f); }
+        if (down & KEY_DLEFT) { compFocus = std::max(0, compFocus - 1); sfx::play("UI_HOVER", 0.5f); }
+        if (down & KEY_DRIGHT) { compFocus = std::min(panN() - 1, compFocus + 1); sfx::play("UI_HOVER", 0.5f); }
         if ((down & KEY_A) && compFocus >= 0) pick = compFocus;
         if (down & KEY_B) { compBack(); return; }
         if (pick >= 0 && compKind == 2) {               // PLAY_NORMAL, PLAY_DAILY, PLAY_CUSTOM; a gray one does nothing

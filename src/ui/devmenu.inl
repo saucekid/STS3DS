@@ -2,11 +2,11 @@
 // touch screen: up / down picks a row, left / right its value (L / R by ten), A does it, B or the same buttons close it.
 // Anything that changes a run makes it a seeded one (run.seedSet), so it earns no unlocks, achievements or records.
 struct DevMenu {
-    enum Row { R_TIMING, R_CLASS, R_ASC, R_START, R_ACT, R_ROOM, R_FIGHT, R_EVENT, R_WIN, R_ENERGY, R_DRAW, R_HEAL, R_GOLD, R_RELIC, R_POTION, R_CARD, R_HAND };
+    enum Row { R_UNLOCK, R_TIMING, R_CLASS, R_ASC, R_START, R_ACT, R_ROOM, R_FIGHT, R_EVENT, R_WIN, R_ENERGY, R_DRAW, R_HEAL, R_GOLD, R_RELIC, R_POTION, R_CARD, R_HAND };
     struct Fight { const char* key; RoomType room; };
     static constexpr int kRowH = 14, kTop = 24, kValX = 224;
     bool on = false, timing = false;                       // timing: the frame's cost and the free memory, at the touch screen's top
-    int sel = 0, val[17] = {}, rep = 0, press = -1; std::vector<Row> rows;
+    int sel = 0, val[18] = {}, rep = 0, press = -1; std::vector<Row> rows;
     std::vector<int> relics, cards, pots, events;          // by name
     std::string note; float noteT = 0;
 
@@ -28,20 +28,21 @@ struct DevMenu {
     static const char* relicLabel(int i) { const spr::RelicText* t = Screen::relicText(&kRelicDefs[i]); return t ? t->name : nullptr; }
     static const char* potLabel(int i) { const spr::PotionText* t = potionText(&kPotions[i]); return t ? t->name : nullptr; }
     static const char* rowName(Row r) {
-        static const char* const k[] = {"Frame timing", "Character", "Ascension", "Start a run", "Go to act", "Go to a room", "Fight", "Event", "Win this fight", "Energy", "Draw cards",
+        static const char* const k[] = {"Unlock everything", "Frame timing", "Character", "Ascension", "Start a run", "Go to act", "Go to a room", "Fight", "Event", "Win this fight", "Energy", "Draw cards",
                                         "Heal", "Gold", "Get a relic", "Get a potion", "Card to deck", "Card to hand"};
         return k[r];
     }
     static const char* roomName(int i) { static const char* const k[] = {"Enemy", "Elite", "Rest", "Merchant", "Treasure", "Boss", "Boss chest"}; return k[i]; }
     int count(Row r) const {
         switch (r) {
-        case R_TIMING: return 2; case R_CLASS: return 4; case R_ASC: return 21; case R_ACT: return 4; case R_ROOM: return 7; case R_FIGHT: return (int)fights().size();
+        case R_UNLOCK: case R_TIMING: return 2; case R_CLASS: return 4; case R_ASC: return 21; case R_ACT: return 4; case R_ROOM: return 7; case R_FIGHT: return (int)fights().size();
         case R_EVENT: return (int)events.size(); case R_RELIC: return (int)relics.size(); case R_POTION: return (int)pots.size(); case R_CARD: case R_HAND: return (int)cards.size();
         default: return 1; }
     }
     std::string value(Row r) const {
         const int v = val[r];
         switch (r) {
+        case R_UNLOCK: return g_opt.unlockAll ? "On" : "Off";
         case R_TIMING: return timing ? "On" : "Off";
         case R_CLASS: { static const char* const k[] = {"The Ironclad", "The Silent", "The Defect", "The Watcher"}; return k[v]; }
         case R_ASC: return v ? std::to_string(v) : "Off";
@@ -67,12 +68,15 @@ struct DevMenu {
         byName(relics, kRelicDefCount, relicLabel); byName(cards, kCardDefCount, cardLabel); byName(pots, kPotionCount, potLabel);
         byName(events, (int)(sizeof spr::kEventTexts / sizeof spr::kEventTexts[0]), [](int i) -> const char* {
             const auto& e = spr::kEventTexts[i]; return !std::strcmp(e.key, "Neow") || !std::strcmp(e.key, "Spire Heart") ? nullptr : e.name; });
-        if (home) rows = {R_CLASS, R_ASC, R_START, R_TIMING};
+        if (home) rows = {R_CLASS, R_ASC, R_START, R_UNLOCK, R_TIMING};
         else rows = {R_ACT, R_ROOM, R_FIGHT, R_EVENT, R_WIN, R_ENERGY, R_DRAW, R_HEAL, R_GOLD, R_RELIC, R_POTION, R_CARD, R_HAND, R_TIMING};
         on = true; rep = -1; sel = std::min(sel, (int)rows.size() - 1); press = -1; noteT = 0; sfx::play("UI_CLICK_1");
         if (!home) { s.inspecting = false; s.cancelDrag(); }
     }
-    void step(int d) { const Row r = rows[sel]; const int n = count(r); if (n < 2) return; if (r == R_TIMING) timing = !timing; else val[r] = ((val[r] + d) % n + n) % n; sfx::play("UI_HOVER"); }
+    // every character, card and relic without earning them (Settings.treatEverythingAsUnlocked); the progress is kept. On the
+    // main menu only: the unlocks can't change under a run
+    static void flipUnlocks() { g_opt.unlockAll = !g_opt.unlockAll; g_prefs.put("Unlock Everything", g_opt.unlockAll ? 1 : 0); unlocks::apply(); }
+    void step(int d) { const Row r = rows[sel]; const int n = count(r); if (n < 2) return; if (r == R_TIMING) timing = !timing; else if (r == R_UNLOCK) flipUnlocks(); else val[r] = ((val[r] + d) % n + n) % n; sfx::play("UI_HOVER"); }
     static void cheat(Screen& s) { s.run.seedSet = true; g_seededRun = !s.run.standard(); }
     static void hpBack(Screen& s) { s.run.hp = s.c->player.currentHealth; s.run.maxHp = s.c->player.maxHealth; s.run.gold = s.c->player.gold; }
     // the next row's first room (or this act's boss) made the wanted kind and entered through the usual fade
@@ -93,7 +97,7 @@ struct DevMenu {
     }
     void act(Screen& s, HomeUi* home) {
         const Row r = rows[sel]; const int v = val[r];
-        if (r == R_TIMING) { step(1); return; }
+        if (r == R_TIMING || r == R_UNLOCK) { step(1); return; }
         sfx::play("UI_CLICK_1");
         if (home) {
             if (r != R_START) { step(1); return; }

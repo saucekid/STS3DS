@@ -180,7 +180,7 @@
         bool lk[kClassCount]; for (int i = 0; i < kClassCount; i++) lk[i] = unlocks::charLocked((PlayerClass)i, true);
         // RUBY / EMERALD / SAPPHIRE: a Standard run won with one of the first three (this one counts: runOver grants it)
         const bool won = ach::has("RUBY") || ach::has("EMERALD") || ach::has("SAPPHIRE") || (victory && run.standard() && run.cls != PlayerClass::Watcher);
-        d.newChar = nextCharacterUnlock(lk, run.cls, won, false);
+        d.newChar = victory && run.daily ? -1 : nextCharacterUnlock(lk, run.cls, won, false);   // a Daily won goes to the menu before it asks
         if (d.newChar >= 0) unlocks::unlockChar((PlayerClass)d.newChar);
         unlocks::apply();
     }

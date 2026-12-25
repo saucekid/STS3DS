@@ -155,8 +155,8 @@ struct HomeUi {
     // save deleted), then the buttons again
     void abandon() {
         charstat::cur = Screen::savedClass();
-        g_prefs.put((std::string(characterDef(charstat::cur).id) + "_SPIRITS").c_str(), Screen::savedFloor() >= 16 ? 1 : 0);
-        charstat::add("LOSE_COUNT"); charstat::put("WIN_STREAK", 0);   // StatsScreen.incrementDeath
+        if (Screen::savedStandard()) g_prefs.put((std::string(characterDef(charstat::cur).id) + "_SPIRITS").c_str(), Screen::savedFloor() >= 16 ? 1 : 0);
+        if (Screen::savedAsc() == 0) { charstat::add("LOSE_COUNT"); charstat::put("WIN_STREAK", 0); }   // StatsScreen.incrementDeath, not in Ascension Mode
         Screen::recordAbandoned();
         Screen::deleteSave();
         setButtons();

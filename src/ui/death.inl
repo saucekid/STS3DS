@@ -309,7 +309,7 @@
         DeathView& d = death;
         sfx::stop("UNLOCK_WHIR");
         d.btnShow = false;                                           // CardCrawlGame.startOver: the main menu
-        if (d.victory) queueCredits = true;                          // isVictory: startOverButShowCredits
+        if (d.victory && (d.ending || !run.daily)) queueCredits = true;   // isVictory: startOverButShowCredits (a Daily won in Act 3: startOver)
         const bool lit = d.victory && openDoorMenu();                // doorUnlockScreenCheck: a class's first win lights its lock
         runOver(); run.active = false; toHome = !lit;
     }

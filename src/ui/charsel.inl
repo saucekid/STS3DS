@@ -179,7 +179,6 @@ void charSelBottom(float z) {
         C2D_DrawRectangle(0, 0, z + 0.0006f, 320, 120, up, up, no, no);
         C2D_DrawRectangle(0, 150, z + 0.0006f, 320, 90, C(0, 0, 0, 0), C(0, 0, 0, 0), C(0, 0, 0, (u8)(200 * pa)), C(0, 0, 0, (u8)(200 * pa)));
     }
-    s.ribbon(spr::kCharSelectText[0], 18, z + 0.001f, a, 0.72f, 160);
     static const int kArt[4] = {spr::charsel::ironclad, spr::charsel::silent, spr::charsel::defect, spr::charsel::watcher};
     C2D_Flush(); C2D_SetTintMode(C2D_TintMult);                         // sb.setColor: the art times the colour
     for (int i = 0; i < 4; i++) {

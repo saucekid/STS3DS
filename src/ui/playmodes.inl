@@ -10,7 +10,7 @@ std::vector<CuMod> cuMods; u64 cuOn = 0;             // the list; the ticked one
 bool cuAsc = false; int cuLevel = 1, cuCls = 0;
 float modeA = 0, cuScroll = 0, cuVel = 0, cuDragS = 0; int modeKind = 1, cuDragY = -1, cuTapX = 0, cuTapY = 0; bool cuMoved = false;   // modeKind: 1 the Daily, 2 Custom
 int cuFocus = 0, cuShow = -1;                        // the row in focus (0 character, 1 ascension, 2 seed, 3.. the modifiers); the one read up top
-static constexpr float kCuCharY = 48, kCuAscY = 104, kCuSeedY = 152, kCuModY = 196, kCuRow = 38, kCuFoot = 200;
+static constexpr float kCuCharY = 48, kCuAscY = 104, kCuSeedY = 152, kCuModY = 196, kCuRow = 42, kCuFoot = 200;
 static constexpr u32 kCuGreen = C(127, 255, 0), kCuRed = C(255, 101, 99), kCuBlue = C(135, 206, 235);
 
 bool dailyOpen() const { return !cuForceLock && (const_cast<HomeUi*>(this)->statsUnlocked() || unlocks::everythingPref()); }
@@ -84,10 +84,14 @@ void dailyTop(float z, float a) {
 void dailyBottom(float z, float a) {
     ringMid(F_REG, spr::kDailyText[13], 16, 16, z + 0.004f, al(kGold, a), 0, kRingLabel);
     float y = 30; const Mod m[3] = {dyMods.starter, dyMods.generic, dyMods.difficulty};
-    for (int i = 0; i < 3; i++, y += 49) {
+    float h[3], sum = 0;                               // each row as tall as its text, the room left shared out
+    for (int i = 0; i < 3; i++) sum += h[i] = 22 + ui::wrappedLines(F_SMALL, spr::kRunMods[m[i]].desc, 244) * ui::lineHeight(F_SMALL);
+    const float gap = std::min(3.0f, std::max(0.0f, (158 - sum) / 2)), more = std::min(12.0f, std::max(0.0f, std::floor((158 - 2 * gap - sum) / 3)));
+    for (int i = 0; i < 3; y += h[i] + gap, i++) {
+        h[i] += more;
         C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
-        C2D_DrawRectSolid(10, y, z + 0.002f, 300, 46, C(255, 255, 255, (u8)(14 * a)));
-        drawCentred(Screen::extraImg({false, m[i]}, 2), 34, y + 23, z + 0.004f, 0, &t, 0.625f, 0.625f);
+        C2D_DrawRectSolid(10, y, z + 0.002f, 300, h[i], C(255, 255, 255, (u8)(14 * a)));
+        drawCentred(Screen::extraImg({false, m[i]}, 2), 34, y + std::floor(h[i] / 2), z + 0.004f, 0, &t, 0.625f, 0.625f);
         shadowed(F_BOLD, spr::kRunMods[m[i]].name, 60, y + 2, z + 0.004f, al(modGood(m[i]) ? kCuGreen : kCuRed, a));
         ui::drawWrapped(F_SMALL, spr::kRunMods[m[i]].desc, 60, y + 18, 244, z + 0.004f, al(kCream, a), 0, false);
     }
@@ -243,5 +247,5 @@ void modesBottom(float z) {
     if (modeKind == 1) dailyBottom(z, modeA); else customBottom(z, modeA);
     s.returnButton(z + 0.01f, modeKind == 1 ? spr::kDailyText[3] : spr::kCharSelectText[5], 0, state != MODES);
     s.confirmButton(z + 0.01f, modeKind == 1 ? spr::kDailyText[4] : spr::kCharSelectText[1], state != MODES);
-    if (s.buttonsMode) { C2D_ImageTint t; C2D_AlphaImageTint(&t, modeA); C2D_DrawImageAt(img(g_sheet, spr::btn_x), 184, 213, z + 0.02f, &t, 1, 1); }
+    if (s.buttonsMode) { C2D_ImageTint t; C2D_AlphaImageTint(&t, modeA); C2D_DrawImageAt(img(g_sheet, spr::btn_x), 200 + std::floor(s.confX), 198, z + 0.02f, &t, 1, 1); }   // X: Embark, at its left edge
 }

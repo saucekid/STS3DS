@@ -19,6 +19,7 @@ from make_banner import run_on  # noqa: E402
 WIDTH, FPS, LOOP = 560, 20, 3.0      # shown at 400 in the README
 W, H, FOOT, TALL = 1640, 700, 620, 300   # the drawing, over twice the GIF's size; the letters' foot and height
 DEPTH, TURN, INK = 44, 26, (44, 20, 6)
+BIG = 2.2                                        # the flame and its wisps over the title logo's own size
 
 
 def letters(assets, logo):
@@ -96,8 +97,9 @@ def main():
     hard = (px[..., 3] > 150) & (px[..., :3].max(axis=2) > 120)
     ys, xs = np.nonzero(hard & ((px[..., 2] > px[..., 0]) | (px[..., :3].min(axis=2) > 200)))
     keep = (xs > 370) & (xs < 440) & (ys > 220) & (ys < 330)
-    fl = logo.crop((xs[keep].min() - 3, ys[keep].min() - 3, xs[keep].max() + 4, ys[keep].max() + 4))
-    fl = fl.resize((round(fl.width * 2.2), round(fl.height * 2.2)), Image.LANCZOS)
+    ax, ay = int(xs[keep].min()) - 3, int(ys[keep].min()) - 3
+    fl = logo.crop((ax, ay, int(xs[keep].max()) + 4, int(ys[keep].max()) + 4))
+    fl = fl.resize((round(fl.width * BIG), round(fl.height * BIG)), Image.LANCZOS)
     flame = np.asarray(fl, "f4") / 255
     flame[..., 3] = np.clip((flame[..., 3] - .5) * 4, 0, 1)
     flame[..., :3] *= flame[..., 3:]
@@ -110,28 +112,16 @@ def main():
         x += f.width + gap
     slant = np.arange(W)[None, :] + .5 * np.arange(H)[:, None]
 
-    def burning(turn):   # the flame about its foot: taller and shorter, its tips swaying most; whole turns, so it loops
-        h, w = flame.shape[:2]
-        up = 1 + .10 * np.sin(5 * turn) + .06 * np.sin(8 * turn + 1)
-        res, X = np.zeros((h + 34, w + 40, 4), "f4"), np.arange(w + 40) - 20.0
-        for y in range(h + 34):
-            far = (h + 33 - y) / up                                      # from the foot
-            row = h - 1 - far
-            if row < 0:
-                continue
-            k = far / h
-            src = X - (15 * k ** 2 * np.sin(4 * turn - 3 * k) + 6 * k * np.sin(7 * turn - 6 * k + 2))
-            r0 = int(row)
-            line = flame[r0] * (1 - (row - r0)) + flame[min(h - 1, r0 + 1)] * (row - r0)
-            for c in range(4):
-                res[y, :, c] = np.interp(src, np.arange(w), line[:, c], 0, 0)
-        return res
-
     pages = sp.parse_atlas(os.path.join(assets, "vfx/vfx.atlas"))
     wisps = [sp.region_image(pages, os.path.join(assets, "vfx"), "buffVFX%d" % i)[0].convert("RGBA") for i in (1, 2, 3)]
-    R, count = random.Random(7), int(LOOP * 14)
-    parts = [(i / 14, R.randrange(3), R.uniform(-26, 26), R.uniform(-14, 14), R.uniform(50, 110), R.uniform(.8, 1.2), R.random())
-             for i in range(count)]
+    # LogoFlameEffect: one every 0.05 s over the painted flame, which stands still. TitleBackground draws the logo about
+    # (930, H / 2 + 14) and a wisp's lower left corner from (960, H / 2 - 260): here from the flame's own corner, y down
+    R, parts = random.Random(7), []
+    for i in range(round(LOOP / .05)):
+        k = R.randrange(3)
+        cx = logo.width / 2 + 30 + R.uniform(10, 30) + wisps[k].width / 2 - ax
+        cy = logo.height / 2 + 14 + 260 - R.uniform(230, 240) - wisps[k].height / 2 - ay
+        parts.append((i * .05, k, cx, cy, R.uniform(-10, 10), R.uniform(30, 70), R.uniform(1, 1.5), R.random()))
 
     frames = []
     for f in range(int(LOOP * FPS)):
@@ -150,21 +140,21 @@ def main():
         rgb *= al[..., None]                                             # premultiplied, for the additive wisps
         band = np.exp(-((slant - (-200 + 2300 * f / (LOOP * FPS))) / 46) ** 2) * warm * al
         rgb += (np.array([255, 252, 215]) - rgb) * (band * .75)[..., None]
-        b = burning(turn)
-        fx, fy = round(mid[1]), stood[1][3] + 24                         # the T's top
-        cut = (slice(fy - b.shape[0], fy), slice(fx - b.shape[1] // 2, fx - b.shape[1] // 2 + b.shape[1]))
+        b = flame
+        fx, fy = round(mid[1] - b.shape[1] / 2), stood[1][3] + 24 - b.shape[0]      # its foot on the T's top
+        cut = (slice(fy, fy + b.shape[0]), slice(fx, fx + b.shape[1]))
         rgb[cut] = rgb[cut] * (1 - b[..., 3:]) + b[..., :3] * 255
         al[cut] = al[cut] * (1 - b[..., 3]) + b[..., 3]
-        for born, k, ox, vx, vy, d, red in parts:
+        for born, k, cx, cy, vx, vy, d, red in parts:
             u = (f / FPS - born) % LOOP
             if u >= d:
                 continue
             left = d - u
             alpha, z = (left, left * 2) if left < .5 else (u, 1) if u < .5 else (.5, 1)
             w = wisps[k]
-            s = np.asarray(w.resize((max(1, int(w.width * z * 1.3)), max(1, int(w.height * z * 1.3))), Image.BILINEAR), "f4")
+            s = np.asarray(w.resize((max(1, round(w.width * z * BIG)), max(1, round(w.height * z * BIG))), Image.BILINEAR), "f4")
             h_, w_ = s.shape[:2]
-            x0, y0 = int(fx + ox + vx * u - w_ / 2), int(fy - 40 - vy * u - h_ / 2)
+            x0, y0 = round(fx + (cx + vx * u) * BIG - w_ / 2), round(fy + (cy - vy * u) * BIG - h_ / 2)
             if y0 < 0 or x0 < 0:
                 continue
             t = s[..., 3] / 255 * alpha

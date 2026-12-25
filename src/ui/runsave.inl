@@ -217,6 +217,8 @@ static void recordAbandoned() {
     appendRun(histPath(saveSlot()).c_str(), r);
 }
 static int savedFloor() { SaveMap m; return readSave(m) ? (int)m.num("floor") : 0; }
+static bool savedStandard() { SaveMap m; return readSave(m) && !m.num("daily") && !m.num("trial") && !m.num("seed_set"); }   // Settings.isStandardRun
+static int savedAsc() { SaveMap m; return readSave(m) ? (int)m.num("ascension") : 0; }
 
 // CardCrawlGame's loadingSave path: the dungeon made again from the save (Exordium(p, saveFile): the map from mapRng,
 // populatePathTaken), then the saved room entered again (nextRoomTransition(saveFile)) or the rewards shown again

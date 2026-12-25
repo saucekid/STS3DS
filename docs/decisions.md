@@ -451,7 +451,7 @@ card (plain and upgraded) at 72 / 96 / 150 px, plus every reward label, and list
   stay out of every pool. Rules: `src/core/unlocks.*`; screens: `src/ui/unlock.inl`; the profile: `prefs.txt`.
 - A profile from before this (a finished or a saved run) keeps all four characters and counts every boss as met; its
   card and relic progress starts at level 0. A run saved before this keeps every card and relic (`all_unlocked`).
-- Port addition: Settings > Unlock everything, on the main menu only. It applies to runs begun with it on, and turning
+- Port addition: Unlock everything, in the hidden dev menu (L + R + START) on the main menu only. It applies to runs begun with it on, and turning
   it off brings the profile's own progress back.
 - The progress is saved when the death screen opens, not after the bar has filled, so quitting there loses nothing.
 - Not ported: the seen / unseen marks on cards and relics.

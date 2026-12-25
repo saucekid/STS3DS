@@ -1340,7 +1340,7 @@ struct EventRoomUi : RoomUi {
             screen = 999; neowSaved = true; talk(D(12 + rndi(2))); setOpts({opt(O(0))}); return;
         }
         if (s.run.daily || s.run.trial) {                                // shouldSkipNeowDialog: no blessing of his
-            screen = 10; neowSaved = true; talk(D(10)); setOpts({opt(O(1))}); titleT = 5; return;
+            screen = 10; neowSaved = true; talk(D(10)); setOpts({opt(O(1))}); return;   // no act title, as there
         }
         if (!g_prefs.get("NEOW_INTRO")) { screen = 0; g_prefs.put("NEOW_INTRO", 1); talk(D(0)); }
         else { screen = 1; talk(D(1 + rndi(2))); }

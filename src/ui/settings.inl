@@ -28,7 +28,7 @@ struct SettingsView {
     bool goInput = false;        // the Input Settings tab was picked (the main menu only): HomeUi opens it
     bool fromMenu = false;       // opened from the main menu: no run, so no Abandon Run or Save & Quit ribbons
 } st;
-enum { OPT_SHAKE, OPT_MASTER, OPT_MUSIC, OPT_SOUND, OPT_BLOCKED, OPT_HANDCONF, OPT_AUTOAIM, OPT_SUM, OPT_FAST, OPT_NOFX, OPT_UNLOCKALL, OPT_ABANDON, OPT_EXIT, OPT_N };
+enum { OPT_SHAKE, OPT_MASTER, OPT_MUSIC, OPT_SOUND, OPT_BLOCKED, OPT_HANDCONF, OPT_AUTOAIM, OPT_SUM, OPT_FAST, OPT_NOFX, OPT_ABANDON, OPT_EXIT, OPT_N };
 bool settingsUp() const { return st.on; }
 bool canOpenSettings() const { return run.active && !deathUp() && !ftueUp() && fadeDir == 0; }
 
@@ -45,7 +45,6 @@ static float optRowY(int k) {                                        // a row's 
     case OPT_MASTER: case OPT_MUSIC: case OPT_SOUND: return 94 + (k - OPT_MASTER) * 17;
     case OPT_HANDCONF: return 195;                                   // two lines (11 apart)
     case OPT_AUTOAIM: return 189;
-    case OPT_UNLOCKALL: return 209;
     }
     return 0;
 }
@@ -57,17 +56,17 @@ void optBox(int k, float& x0, float& y0, float& x1, float& y1) const {
     case OPT_SUM: case OPT_BLOCKED: case OPT_FAST: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + 7; break;
     case OPT_NOFX: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + kOptLine + 6; break;
     case OPT_HANDCONF: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + kOptLine + 6; break;
-    case OPT_AUTOAIM: case OPT_UNLOCKALL:
+    case OPT_AUTOAIM:
         x0 = 164; x1 = st.fromMenu ? 311 : 280; y0 = optRowY(k) - 8; y1 = optRowY(k) + (st.fromMenu ? 8 : kOptLine + 6); break;   // in a run: beside Save & Quit's curl
     case OPT_ABANDON: x0 = 188; x1 = 316; y0 = 23; y1 = 48; break;
     case OPT_EXIT: x0 = 182; x1 = 320; y0 = 216 + kOptY; y1 = 240 + kOptY; break;   // in the screen's corner
     default: x0 = 164; x1 = 311; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
     }
 }
-bool optShown(int k) const { return st.fromMenu ? k != OPT_ABANDON && k != OPT_EXIT : k != OPT_UNLOCKALL; }   // the unlocks can't change under a run
+bool optShown(int k) const { return !st.fromMenu || (k != OPT_ABANDON && k != OPT_EXIT); }
 bool onOpt(int k, int px, int py) const { if (!optShown(k)) return false; float x0, y0, x1, y1; optBox(k, x0, y0, x1, y1); return px >= x0 && px < x1 && py >= y0 && py < y1; }
 int& optVolume(int k) { return k == OPT_MASTER ? g_opt.master : k == OPT_MUSIC ? g_opt.music : g_opt.sound; }
-bool& optToggle(int k) { return k == OPT_SHAKE ? g_opt.shake : k == OPT_BLOCKED ? g_opt.blocked : k == OPT_AUTOAIM ? g_opt.autoAim : k == OPT_UNLOCKALL ? g_opt.unlockAll : k == OPT_SUM ? g_opt.sum : k == OPT_FAST ? g_opt.fast : k == OPT_NOFX ? g_opt.noFx : g_opt.handConf; }
+bool& optToggle(int k) { return k == OPT_SHAKE ? g_opt.shake : k == OPT_BLOCKED ? g_opt.blocked : k == OPT_AUTOAIM ? g_opt.autoAim : k == OPT_SUM ? g_opt.sum : k == OPT_FAST ? g_opt.fast : k == OPT_NOFX ? g_opt.noFx : g_opt.handConf; }
 static bool isSlider(int k) { return k >= OPT_MASTER && k <= OPT_SOUND; }
 
 // SettingsScreen.open: UI_CLICK_1, the cancel button ("Return"), the black screen; the hand and the bar's pop-ups put away
@@ -83,9 +82,8 @@ void closeSettings() { st.on = false; st.grab = st.press = -1; st.pop = 0; }
 // ToggleButton.toggle: the pref written at once (gamePref.flush)
 void flipOption(int k) {
     bool& v = optToggle(k); v = !v;
-    g_prefs.put(k == OPT_SHAKE ? "Screen Shake" : k == OPT_BLOCKED ? "Blocked Damage" : k == OPT_AUTOAIM ? "Auto Aim" : k == OPT_UNLOCKALL ? "Unlock Everything" : k == OPT_SUM ? "Summed Damage" : k == OPT_FAST ? "Fast Mode" : k == OPT_NOFX ? "Particle Effects" : "Hand Confirmation", v ? 1 : 0);
+    g_prefs.put(k == OPT_SHAKE ? "Screen Shake" : k == OPT_BLOCKED ? "Blocked Damage" : k == OPT_AUTOAIM ? "Auto Aim" : k == OPT_SUM ? "Summed Damage" : k == OPT_FAST ? "Fast Mode" : k == OPT_NOFX ? "Particle Effects" : "Hand Confirmation", v ? 1 : 0);
     sfx::play("UI_CLICK_1");
-    if (k == OPT_UNLOCKALL) unlocks::apply();
     if (k == OPT_SHAKE && v) { st.bench = 1.2f; screenShake(50, 0.5f); }            // port: shown on the room
     if (k == OPT_BLOCKED && v && c && c->inCombat && !c->player.isDead) {
         st.bench = 2.3f; addFx(FxBlockedNum, &c->player, 138, "5");
@@ -135,7 +133,6 @@ static int optNext(int k, int dir) {
         /* SUM      */ {OPT_NOFX, OPT_BLOCKED, -1, OPT_AUTOAIM},
         /* FAST     */ {OPT_HANDCONF, -1, -1, OPT_EXIT},
         /* NOFX     */ {OPT_SHAKE, OPT_SUM, -1, OPT_SOUND},
-        /* UNLOCKALL */ {OPT_AUTOAIM, -1, OPT_FAST, -1},
         /* ABANDON  */ {-1, OPT_MASTER, OPT_SHAKE, -1},
         /* EXIT     */ {OPT_AUTOAIM, -1, OPT_FAST, -1},
     };
@@ -197,7 +194,6 @@ void settingsInput(u32 down, u32 up, u32 held) {
         setVolume(st.focus, optVolume(st.focus) + (dir == 2 ? -5 : 5)); releaseSlider(st.focus);
     } else if (dir >= 0) {
         int n = optNext(st.focus, dir);
-        if (n == OPT_EXIT && st.fromMenu) n = OPT_UNLOCKALL;   // in the ribbon's place on the main menu
         if (n >= 0 && optShown(n)) { st.focus = n; sfx::play("UI_HOVER"); }
     }
     if (down & KEY_A) pressOption(st.focus);
@@ -318,8 +314,6 @@ void settingsBottom() {
     optText(lang.c_str(), 169, 172, zw, kCream, a);
     // port: a dragged card's arrow locks onto the nearest enemy (on by default; off is the game's free aim)
     toggle(OPT_AUTOAIM, 177, optRowY(OPT_AUTOAIM)); optWrap("Aim at nearest enemy", 187, optRowY(OPT_AUTOAIM), st.fromMenu ? 122 : 92, zw, kCream, a);
-    // port: every character, card and relic without earning them (Settings.treatEverythingAsUnlocked); the progress is kept
-    if (st.fromMenu) { toggle(OPT_UNLOCKALL, 177, optRowY(OPT_UNLOCKALL)); optText("Unlock everything", 187, optRowY(OPT_UNLOCKALL), zw, kCream, a); }
     // AbandonRunButton at the tab (its label 15 px right of the art's centre in buttonLabelFont, gold), and
     // ExitGameButton's ribbon from the bottom-right corner (the label 50 px right of and 170 px under its centre,
     // losePowerFont, gold; Exit Game when there is no save); additive white at 0.2 over the focused or pressed one
