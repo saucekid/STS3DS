@@ -50,6 +50,7 @@ static float optRowY(int k) {                                        // a row's 
     }
     return 0;
 }
+float langEnd() const { return st.fromMenu ? 310 : 287; }             // in a run: clear of Save & Quit's curl
 // a row's touch box (x0, y0, x1, y1)
 static constexpr float kOptLine = 12;
 void optBox(int k, float& x0, float& y0, float& x1, float& y1) const {
@@ -60,13 +61,13 @@ void optBox(int k, float& x0, float& y0, float& x1, float& y1) const {
     case OPT_HANDCONF: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + kOptLine + 6; break;
     case OPT_AUTOAIM:
         x0 = 164; x1 = st.fromMenu ? 311 : 280; y0 = optRowY(k) - 8; y1 = optRowY(k) + (st.fromMenu ? 8 : kOptLine + 6); break;   // in a run: beside Save & Quit's curl
-    case OPT_LANG: x0 = 164; x1 = 311; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
+    case OPT_LANG: x0 = 164; x1 = langEnd() + 1; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
     case OPT_ABANDON: x0 = 188; x1 = 316; y0 = 23; y1 = 48; break;
     case OPT_EXIT: x0 = 182; x1 = 320; y0 = 216 + kOptY; y1 = 240 + kOptY; break;   // in the screen's corner
     default: x0 = 164; x1 = 311; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
     }
 }
-bool optShown(int k) const { return st.fromMenu ? k != OPT_ABANDON && k != OPT_EXIT : k != OPT_LANG; }   // the language: on the main menu, as in the game
+bool optShown(int k) const { return !st.fromMenu || (k != OPT_ABANDON && k != OPT_EXIT); }   // port: the language in a run too (the game: on the main menu only)
 bool onOpt(int k, int px, int py) const { if (!optShown(k)) return false; float x0, y0, x1, y1; optBox(k, x0, y0, x1, y1); return px >= x0 && px < x1 && py >= y0 && py < y1; }
 int& optVolume(int k) { return k == OPT_MASTER ? g_opt.master : k == OPT_MUSIC ? g_opt.music : g_opt.sound; }
 bool& optToggle(int k) { return k == OPT_SHAKE ? g_opt.shake : k == OPT_BLOCKED ? g_opt.blocked : k == OPT_AUTOAIM ? g_opt.autoAim : k == OPT_SUM ? g_opt.sum : k == OPT_FAST ? g_opt.fast : k == OPT_NOFX ? g_opt.noFx : g_opt.handConf; }
@@ -78,6 +79,13 @@ void openSettings() {
     sfx::play("UI_CLICK_1");
     retX = -400 * kRetK; retGlow = 0; retPress = false;
     potOpen = potAim = barFocus = -1; inspecting = false; selected = -1; targeting = false; cancelDrag();
+}
+// DropdownMenu.renderBorder: the keyword tip's box
+static void dropBox(float x, float y, float w, float h, float z, float a) {
+    C2D_ImageTint t; C2D_AlphaImageTint(&t, a); const float k = w / 150, e = std::min(15.0f, h * 0.42f);
+    C2D_DrawImageAt(img(g_sheet, spr::ui_tips_top), x, y, z, &t, k, e / 15);
+    C2D_DrawImageAt(img(g_sheet, spr::ui_tips_mid), x, y + e, z, &t, k, (h - 2 * e) / 15);
+    C2D_DrawImageAt(img(g_sheet, spr::ui_tips_bot), x, y + h - e, z, &t, k, e / 15);
 }
 // closeCurrentScreen
 void closeSettings() { st.on = false; st.grab = st.press = -1; st.pop = 0; }
@@ -216,7 +224,7 @@ void settingsInput(u32 down, u32 up, u32 held) {
     if (dir >= 2 && isSlider(st.focus)) {                // Slider: inspectLeft / inspectRight
         setVolume(st.focus, optVolume(st.focus) + (dir == 2 ? -5 : 5)); releaseSlider(st.focus);
     } else if (dir >= 0) {
-        int n = optNext(st.focus, dir); if (n == OPT_LANG && !optShown(n)) n = optNext(n, dir);
+        const int n = optNext(st.focus, dir);
         if (n >= 0 && optShown(n)) { st.focus = n; sfx::play("UI_HOVER"); }
     }
     if (down & KEY_A) pressOption(st.focus);
@@ -258,7 +266,7 @@ void settingsTop() {
     float x = std::floor(200 - (w - 16) / 2), yc = 224;
     for (const H& h : hs) {
         C2D_ImageTint tt; C2D_AlphaImageTint(&tt, st.a); C2D_DrawImageAt(img(g_sheet, h.icon), x, yc - 7, 0.997f, &tt, 1, 1); x += 18;
-        drawText(F_SMALL, h.label, x, std::floor(yc - inkMid(F_SMALL, 'a') + 0.5f), 0.997f, col, 0, false);
+        drawText(F_SMALL, h.label, x, yc - inkMid(F_SMALL, 'a'), 0.997f, col, 0, false);
         x += textWidth(F_SMALL, h.label) + 16;
     }
 }
@@ -267,10 +275,12 @@ void settingsTop() {
 static void optText(const char* s, float x, float cy, float z, u32 col, float a, int align = 0, float end = 0) {   // renderSmartText: cream, soft shadow; end: where the room for it ends (its box's side)
     ui::Fit fit(F_DESC, s, align ? 400 : (end > 0 ? end : x < 160 ? 153 : 308) - x);
     ui::setShadow(1, 0.25f);
-    drawText(F_DESC, s, x, std::floor(cy - inkMid(F_DESC, 'H') + 0.5f), z, withAlpha(col, a), align, false);   // 11 px (the game's size here would be 6)
+    drawText(F_DESC, s, x, cy - inkMid(F_DESC, 'H'), z, withAlpha(col, a), align, false);   // 11 px (the game's size here would be 6)
     ui::setShadow(0, 0);
 }
-static void optWrap(const std::string& s, float x, float cy, float w, float z, u32 col, float a, float lh = kOptLine) {   // a label over lines `lh` apart
+static void optWrap(const std::string& s, float x, float cy, float w, float z, u32 col, float a, float lh = kOptLine) {   // a label over two lines at most, `lh` apart
+    auto lines = [&] { int n = 1; std::string l; size_t at = 0; while (at < s.size()) { size_t e = s.find(' ', at); if (e == std::string::npos) e = s.size(); const std::string wd = s.substr(at, e - at), nx = l.empty() ? wd : l + " " + wd; if (!l.empty() && textWidth(F_DESC, nx.c_str()) > w) { n++; l = wd; } else l = nx; at = e + 1; } return n; };
+    for (int i = 0; i < 6 && lines() > 2; i++) w *= 1.12f;         // Greek's: wider lines, their letters narrowed to fit
     std::string line; size_t at = 0;
     while (at < s.size()) {
         size_t e = s.find(' ', at); if (e == std::string::npos) e = s.size();
@@ -298,7 +308,10 @@ static std::string volumeName(int i) {
         for (auto& x : w[k]) { int in = 0; for (auto& o : w) in += std::find(o.begin(), o.end(), x) != o.end(); if (in == 1) out[k] += (out[k].empty() ? "" : " ") + x; }
         if (out[k].empty()) out[k] = w[k][0];
         if (tail >= 6 && w[k].size() == 1) out[k].resize(out[k].size() - tail);
-        if (textWidth(F_DESC, out[k].c_str()) > kSlX - 171 && out[k].find(' ') != std::string::npos) out[k] = w[k][0];
+        if (textWidth(F_DESC, out[k].c_str()) > kSlX - 171 && out[k].find(' ') != std::string::npos) {   // one word: the first, or the last when all three start alike (Volume da Música)
+            int in = 0; for (auto& o : w) in += std::find(o.begin(), o.end(), w[k][0]) != o.end();
+            out[k] = in == 1 ? w[k][0] : out[k].substr(out[k].rfind(' ') + 1);
+        }
         out[k][0] = (char)std::toupper((unsigned char)out[k][0]);
     }
     return out[i];
@@ -306,6 +319,22 @@ static std::string volumeName(int i) {
 void optHighlight(int k, float z, float a) {             // renderControllerUi: (0.7, 0.9, 1, 0.25) additive on the hitbox
     float x0, y0, x1, y1; optBox(k, x0, y0, x1, y1);
     additive(true); C2D_DrawRectSolid(x0, y0, z, x1 - x0, y1 - y0, C(179, 230, 255, (u8)(64 * a))); additive(false);
+}
+void languageList(float a) {                             // the languages, the one on in gold
+    const float lz = 0.9976f, w = 2 * kLgW, h = kLgRows * kLgH;
+    C2D_DrawRectSolid(0, 0, lz, 320, 240, C(0, 0, 0, (u8)(150 * a)));
+    dropBox(kLgX - 12, kLgY - 10, w + 24, h + 20, lz + 0.00002f, a);
+    std::string t = spr::kOptionsText[13]; if (t[0] == '#') t.erase(0, 2);
+    while (!t.empty() && (t.back() == ':' || t.back() == ' ')) t.pop_back();
+    const float tw = textWidth(F_REG, t.c_str()), tx = std::floor(160 - tw / 2);
+    ui::setShadow(1, 0.25f); drawText(F_REG, t.c_str(), tx, 28 - inkMid(F_REG, 'H'), lz + 0.00008f, withAlpha(kGold, a), 0, false); ui::setShadow(0, 0);
+    for (int i = 0; i < lang::kCount; i++) {
+        float x, y; langBox(i, x, y);
+        const bool lit = i == st.langPick && (buttonsMode || st.press >= 0);   // DropdownRow: green under the cursor, gold the one on
+        ui::setShadow(1, 0.25f);
+        drawText(F_BODY, spr::kLanguageText[lang::kAll[i].name], x + 8, y + kLgH / 2 - inkMid(F_BODY, 'n'), lz + 0.00008f, withAlpha(lit ? kGreen : i == lang::now ? kGold : kCream, a), 0, false);
+        ui::setShadow(0, 0);
+    }
 }
 void settingsBottom() {
     if (!st.on) return;
@@ -341,7 +370,7 @@ void settingsBottom() {
         C2D_DrawImageAt(img(g_options, spr::opt::slider_bg), kSlX, y - 3, zw, &at, kSlW / 60, 1);
         drawCentred(img(g_options, spr::opt::slider), kSlX + kSlW * optVolume(k) / 100.0f, y, zw + 0.00005f, 0, &at, 1, 1);
         char b[8]; std::snprintf(b, sizeof b, "%d%%", optVolume(k));
-        drawText(F_DESC, b, 308, std::floor(y - inkMid(F_DESC) + 0.5f), zw, withAlpha(st.grab == k ? kGreen : C(135, 206, 235), a), 2, false);
+        drawText(F_DESC, b, 308, y - inkMid(F_DESC), zw, withAlpha(st.grab == k ? kGreen : C(135, 206, 235), a), 2, false);
     }
     // port: Disable Particle Effects stands under Graphics (the game has it with the preferences, five long lines), and
     // the two damage numbers' labels are short enough for a line each ("Display summed up damage in gold", "... blocked ...")
@@ -350,10 +379,15 @@ void settingsBottom() {
     toggle(OPT_BLOCKED, 21, optRowY(OPT_BLOCKED)); optText(tr("Blocked damage in blue"), 31, optRowY(OPT_BLOCKED), zw, kCream, a);
     toggle(OPT_HANDCONF, 21, optRowY(OPT_HANDCONF)); optWrap(optPart(spr::kOptionsText[9], 2), 31, optRowY(OPT_HANDCONF), 125, zw, kCream, a, 11);
     toggle(OPT_FAST, 21, optRowY(OPT_FAST)); optText(spr::kOptionsText[10], 31, optRowY(OPT_FAST), zw, kCream, a);
-    {   // LANGUAGE_TEXT and the dropdown's pick, sky blue where it can be changed
+    {   // LANGUAGE_TEXT, then DropdownMenu.render closed: the box, the pick in cream (green under the cursor), FILTER_ARROW
         const char* t = spr::kOptionsText[13]; if (t[0] == '#') t += 2;              // (French's has a stray colour mark)
-        optText(t, 169, 172, zw, kCream, a);
-        optText(spr::kLanguageText[lang::kAll[lang::now].name], 173 + textWidth(F_DESC, t), 172, zw, st.fromMenu ? C(135, 206, 235) : kCream, a);
+        const float y = optRowY(OPT_LANG), end = langEnd();
+        const bool lit = st.press == OPT_LANG || (buttonsMode && st.focus == OPT_LANG && !st.pop);
+        const char* name = spr::kLanguageText[lang::kAll[lang::now].name]; float bx = std::floor(169 + textWidth(F_DESC, t) + 3);
+        if (textWidth(F_DESC, name) * 0.8f > end - 22 - bx) bx = 166; else optText(t, 169, y, zw, kCream, a);   // a long name (Brazilian Portuguese) has the row to itself
+        dropBox(bx, y - 10, end + 2 - bx, 20, zw - 0.0001f, a);
+        optText(name, bx + 7, y, zw, lit ? kGreen : kCream, a, 0, end - 16);
+        drawCentred(img(g_sheet, spr::ui_sort_arrow), end - 9, y, zw, 0, &at, 1, 1);
     }
     // port: a dragged card's arrow locks onto the nearest enemy (on by default; off is the game's free aim)
     toggle(OPT_AUTOAIM, 177, optRowY(OPT_AUTOAIM)); optWrap(tr("Aim at nearest enemy"), 187, optRowY(OPT_AUTOAIM), st.fromMenu ? 122 : 92, zw, kCream, a);
@@ -368,6 +402,7 @@ void settingsBottom() {
             drawCentred(im, cx, cy, z + 0.0011f, 0, &h, sc, sc); additive(false);
         }
         setOutlineColor(C(0, 0, 0)); ui::setShadow(1, 0.25f);
+        ui::Fit fit(F_BOLD, label, k == OPT_ABANDON ? 112 : 104);
         drawTextInkCentred(F_BOLD, label, lx, ly, z + 0.0012f, withAlpha(kGold, a), 1, false);
         ui::setShadow(0, 0); setOutlineColor(0);
     };
@@ -378,17 +413,7 @@ void settingsBottom() {
     if (buttonsMode && !st.pop && st.langPick < 0 && st.focus < OPT_ABANDON) optHighlight(st.focus, z + 0.0008f, a);
     returnButton(z + 0.0014f, spr::kSettingsScreenText[4], kOptRetDy);
     C2D_Flush(); C2D_ViewReset();                        // the popup stays where it is
-    if (st.langPick >= 0) {                              // the languages, the one on in gold
-        const float lz = 0.9976f, w = 2 * kLgW, h = kLgRows * kLgH;
-        C2D_DrawRectSolid(0, 0, lz, 320, 240, C(0, 0, 0, (u8)(150 * a)));
-        C2D_DrawRectSolid(kLgX - 7, kLgY - 7, lz + 0.00002f, w + 14, h + 14, C(200, 170, 90, (u8)(255 * a)));
-        C2D_DrawRectSolid(kLgX - 6, kLgY - 6, lz + 0.00004f, w + 12, h + 12, C(24, 32, 40, (u8)(255 * a)));
-        for (int i = 0; i < lang::kCount; i++) {
-            float x, y; langBox(i, x, y);
-            if (i == st.langPick) C2D_DrawRectSolid(x, y, lz + 0.00006f, kLgW, kLgH, C(179, 230, 255, (u8)(50 * a)));
-            drawText(F_BODY, spr::kLanguageText[lang::kAll[i].name], x + 8, std::floor(y + kLgH / 2 - inkMid(F_BODY, 'n') + 0.5f), lz + 0.00008f, withAlpha(i == lang::now ? kGold : kCream, a), 0, false);
-        }
-    }
+    if (st.langPick >= 0) languageList(a);
     // ConfirmPopup: "Are you sure?" and the case's line (ABANDON_MID_RUN TEXT[2]; EXIT TEXT[1], or TEXT[3] without a
     // save), Yes / No
     if (st.popA > 0.01f) {
@@ -397,7 +422,7 @@ void settingsBottom() {
         C2D_ImageTint pt; C2D_AlphaImageTint(&pt, pa);
         drawCentred(img(g_title, spr::title::popup), 160, 120, pz + 0.0001f, 0, &pt, 1, 1);
         ui::setShadow(1, 0.25f);
-        drawText(F_REG, spr::kSettingsScreenText[0], 160, std::floor(58 - inkMid(F_REG, 'H') + 0.5f), pz + 0.0002f, withAlpha(kGold, pa), 1, false);
+        drawText(F_REG, spr::kSettingsScreenText[0], 160, 58 - inkMid(F_REG, 'H'), pz + 0.0002f, withAlpha(kGold, pa), 1, false);
         const char* desc = st.popKind == 1 ? spr::kSettingsScreenText[2] : st.saved ? spr::kSettingsScreenText[1] : spr::kSettingsScreenText[3];
         ui::drawWrapped(F_BODY, desc, 92, 76, 136, pz + 0.0002f, withAlpha(kCream, pa), 1, false);
         for (int k = 0; k < 2; k++) {

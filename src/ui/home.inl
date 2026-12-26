@@ -656,10 +656,10 @@ struct HomeUi {
             if (y < -20 || y > 260) continue;
             const ui::Font f = L.header ? ui::F_SMALL : ui::F_BODY;   // tipBodyFont gold, panelNameFont cream
             const u32 col = L.header ? kGold : kCream;
-            drawText(f, L.text, 200, std::floor(y - ui::inkMid(f, 'H') + 0.5f), z + 0.002f, al(col, a), 1, false);
+            drawText(f, L.text, 200, y - ui::inkMid(f, 'H'), z + 0.002f, al(col, a), 1, false);
         }
         if (crThanksA > 0)                                           // THANKS_MSG, buttonLabelFont, the middle
-            drawText(ui::F_REG, spr::kCreditsThanks, 200, std::floor(120 - ui::inkMid(ui::F_REG, 'H') + 0.5f), z + 0.003f, al(kCream, crThanksA), 1, false);
+            drawText(ui::F_REG, spr::kCreditsThanks, 200, 120 - ui::inkMid(ui::F_REG, 'H'), z + 0.003f, al(kCream, crThanksA), 1, false);
     }
     // ---- the touch screen's UI. The game lays its menu out for touch (Settings.isTouchScreen: SPACE_Y doubled, the
     // labels in losePowerFont at 1.25, the name in cardEnergyFont_L at 0.9); here at a third of its size (kU), the

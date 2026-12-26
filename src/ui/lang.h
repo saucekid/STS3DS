@@ -14,6 +14,7 @@ inline bool english() { return now == 0; }
 int find(const char* code);        // -1 for none
 int ofConsole();                   // the console's own language when the game has it, else English
 bool use(int i);                   // swaps every text and the fonts (between frames)
+const char* moved(const char* s);  // one of the last language's texts in this one; anything else as it is
 
 std::string lower(const std::string& s);        // small letters, Turkish's two i's as one: how tools/lang_text.py keys words
 size_t wordEnd(const std::string& s);           // where the punctuation after a word starts

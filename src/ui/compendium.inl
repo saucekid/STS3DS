@@ -23,6 +23,9 @@
 int compMode = 0;                       // 0 the panels, 1 the cards, 2 the relics, 3 the potions
 float compA = 0;                        // the screen's fade
 int compPress = -1, compFocus = -1;      // the panel the stylus went down on; the one the D-pad is on
+std::vector<CardFit> libFit; std::vector<char> libFitOk; std::vector<float> libArt;   // libArt: each face fading in once it is read (artq)
+// libFit: each card's words as laid out at rest: once, not every frame
+std::vector<float> libGrow;              // each card's step up under the focus
 int libTab = 0, libSel = -1;            // the colour tab; the card picked (-1 none)
 std::unique_ptr<Combat> libC;           // makes the library's cards (Combat::makeCard; never fought)
 std::vector<Card*> libCards;            // the tab's cards, sorted
@@ -46,7 +49,7 @@ void libSortBy(int i) {
         if (i == 2) return a->cost < b->cost;
         return std::strcmp(cardDesc(a)->name, cardDesc(b)->name) < 0; });   // the names, shown or not
     std::stable_sort(libCards.begin(), libCards.end(), [](const Card* a, const Card* b) { return libRank(a) > libRank(b); });
-    libSel = -1;
+    libSel = -1; libFitOk.clear(); libArt.clear();
 }
 
 int compKind = 0;                       // 3 SETTINGS' three (Game Settings, Input Settings, Credits); MenuPanelScreen's panels: 0 COMPENDIUM's three, 1 STATS' two (Character Stats, Run History; no leaderboards), 2 PLAY's three
@@ -64,7 +67,7 @@ static float tabX(int i) { return 160 + (i - (kLibTabs - 1) / 2.0f) * kTabW; }
 float compPanT[3] = {0, 0, 0}, compPanDur[3] = {1, 1, 1};
 void compPanelsIn() { for (int i = 0; i < 3; i++) compPanT[i] = compPanDur[i] = rnd(0.2f, 0.35f); }
 void openPanels(int kind) {
-    compPanelsIn(); compKind = kind; panelT = 0; if (kind == 0) galleryFill();
+    compPanelsIn(); compKind = kind; panelT = 0; if (kind == 0) { galleryFill(); libFill(); }   // the library's first faces are read while its panel is up
     if (kind && !panelBg) panelBg = C2D_SpriteSheetLoad("romfs:/gfx/panelbg.t3x");
     state = COMPENDIUM; compMode = 0; compA = 0; compPress = compFocus = -1; s.retX = -400 * Screen::kRetK; s.retPress = false;
     if (!g_charsel) g_charsel = C2D_SpriteSheetLoad("romfs:/gfx/charsel.t3x");
@@ -75,13 +78,32 @@ void compBack() {
     if (compMode == 0 && compKind == 3) {               // Unlock Everything may have changed: the buttons again, still off to the left
         setButtons(); for (int i = 0; i < (int)btns.size(); i++) btns[i].x = -1000 + 30.0f * i;
     }
-    if (compMode == 0) { state = MENU; libCards.clear(); libC.reset(); galleryDrop(); return; }
-    if (compMode == 1) evictCardArt([](const CardDef*) { return false; });   // leaving the library: its card faces go
+    if (compMode == 0) { state = MENU; evictCardArt([](const CardDef*) { return false; }); libCards.clear(); libC.reset(); galleryDrop(); return; }
+    if (compMode == 1) { libFill(); evictCardArt([this](const CardDef* d) { for (Card* k : galCards) if (k->def == d) return true; return d->color == kLibColor[libTab]; }); }
     compMode = 0; galT = 0; s.retX = -400 * Screen::kRetK; compPanelsIn();
 }
-void libFill() {                                        // CardLibrary.getCardList(colour), sorted as the screen sorts it
+static void libWants(const Card* k, std::vector<artq::Want>& v) {
+    if (k->isLocked) { v.push_back({nullptr, lockedName(k->def)}); return; }
+    if (!sheetCard(k)) v.push_back({k->def, {}});
+    if (k->unseen && k->def->color != CardColor::Curse) v.push_back({nullptr, lockedName(k->def)});
+}
+static bool libReady(const Card* k) { std::vector<artq::Want> v; libWants(k, v); for (auto& w : v) if (!heldArt(w.def, w.locked)) return false; return true; }
+void libStep() {                                        // the rows on the screen, then the next ones, then the last ones
+    const int n = (int)libCards.size(); if (libFitOk.size() != libCards.size()) { libFitOk.assign(n, 0); libFit.assign(n, {}); libArt.assign(n, 0); for (int i = 0; i < n; i++) libArt[i] = libReady(libCards[i]); }
+    const int r0 = std::max(0, (int)((compScroll - 50) / 108.0f)); std::vector<artq::Want> v;
+    if (libSel >= 0 && libSel < n) libWants(libCards[libSel], v);
+    for (int r : {r0, r0 + 1, r0 + 2, r0 + 3, r0 + 4, r0 - 1, r0 - 2}) {
+        if (r < 0 || (pace::tight() && (r < r0 || r > r0 + 2))) continue;
+        for (int i = r * 4; i < std::min(n, r * 4 + 4); i++) libWants(libCards[i], v);
+    }
+    artq::step(v);
+    for (int i = std::max(0, (r0 - 2) * 4); i < std::min(n, (r0 + 5) * 4); i++)   // not read yet, or let go of since: away until it is
+        libArt[i] = !libReady(libCards[i]) ? 0 : std::min(1.0f, libArt[i] + (i / 4 > r0 + 2 ? 1 : 0.2f));
+    for (int i = 0; i < n; i++) if (i / 4 < r0 - 2 || i / 4 > r0 + 4) libArt[i] = 0;
+}
+void libFill() {
     if (!libC) libC = std::make_unique<Combat>();
-    evictCardArt([](const CardDef*) { return false; });   // the last tab's faces (~4 MB a tab): freed next frame, reloaded as drawn
+    evictCardArt([this](const CardDef* d) { return d->color == kLibColor[libTab]; });   // the last tab's faces: freed next frame
     libC->cardPool.clear(); libCards.clear();
     for (int i = 0; i < kCardLibraryOrderCount; i++) {   // CardLibrary's cards (not the unused Discipline and Unraveling)
         const CardDef& d = kCardDefs[kCardLibraryOrder[i]];
@@ -94,7 +116,7 @@ void libFill() {                                        // CardLibrary.getCardLi
     for (Card* k : libCards) { k->isLocked = isCardLocked(k->def->id); k->unseen = !k->isLocked && !seen::known('C', k->def->id); }
     std::stable_sort(libCards.begin(), libCards.end(), [](const Card* a, const Card* b) { return libRank(a) < libRank(b); });   // sortByStatus: not met yet, then the locked, last
     libSel = libSort = libSortPress = -1; for (bool& o : libAsc) o = false;
-    compScroll = compVel = 0;
+    compScroll = compVel = 0; libFitOk.clear(); libArt.clear();
 }
 static float relX(int i) { return 32 + (i % 6) * 51.0f; }
 static bool relicShown(const RelicDef& d) {
@@ -256,6 +278,9 @@ float compPick = 0;                     // SingleCardViewPopup / SingleRelicView
 void compTick(float dt) {
     compA = ease::lerp(compA, state == COMPENDIUM || (compKind && (state == STATS || state == HISTORY)) || (compKind == 2 && (state == CHARSEL || state == MODES)) || (compKind == 3 && (state == INPUT || (state == CREDITS && crPanels))) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
     compScroll += (compVel - compScroll) * 12.0f / 60;
+    if (compKind == 0 && !libCards.empty() && (compMode == 0 || compMode == 1)) libStep();
+    if (libGrow.size() != libCards.size()) libGrow.assign(libCards.size(), 0);
+    growTo(libGrow, s.buttonsMode ? libSel : -1);
     const bool one = (compMode == 1 && libSel >= 0) || (compMode == 2 && relSel >= 0) || (compMode == 3 && potSel >= 0);
     compPick = one ? std::min(1.0f, compPick + dt / 0.25f) : 0;
 }
@@ -351,10 +376,12 @@ void compBottom(float z) {
     if (compMode == 1) {
         for (size_t i = 0; i < libCards.size(); i++) {
             const float x = 4 + (i % 4) * 80.0f, y = kGridY + (i / 4) * 108.0f - compScroll;
-            if (y > 240 || y + 105 < kGridY - 110) continue;
+            if (y > 240 || y + 105 < kGridY - 110 || i >= libArt.size() || libArt[i] <= 0) continue;
             const bool foc = s.buttonsMode && (int)i == libSel;           // under the focus: a size up, as a hovered card is
-            const float w = foc ? 84 : 72;
-            drawCardFace(libCards[i], x - (w - 72) / 2, y - (w - 72) * 0.7f, z + 0.003f + (i % 4) * 0.004f + (foc ? 0.004f : 0), w, a);
+            const float w = 72 + 12 * (i < libGrow.size() ? libGrow[i] : foc);
+            if (!libFitOk[i]) { libFit[i] = fitCard(libCards[i], 72); libFitOk[i] = 1; }
+            CardGrow grow(72, 84); g_growFit = &libFit[i]; drawCardFace(libCards[i], x - (w - 72) / 2, y - (w - 72) * 0.7f, z + 0.003f + (i % 4) * 0.004f + (foc ? 0.004f : 0), w, a * libArt[i]);
+            g_growFit = nullptr;
         }
         if (kSortY - compScroll > 0) {
             static const int kLab[4] = {0, 1, 3, 2};

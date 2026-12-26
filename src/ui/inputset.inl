@@ -74,7 +74,7 @@ void inBottom(float z) {
         shadowedMid(F_BODY, inLabel(i), kInX + 10, my, z + 0.003f, col);
         if (w) { shadowedMid(F_BODY, "...", 276, my, z + 0.003f, col, 1); continue; }
         drawCentred(img(g_sheet, keymap::kGlyph[i]), 276, my, z + 0.003f, 0, &t, 1, 1);   // img() shows the button it is on
-        if (i == keymap::N - 1 && keymap::phys[i] == i) drawText(F_TINY, "SELECT", 276, std::floor(my - ui::inkMid(F_TINY, 'S') + 0.5f), z + 0.004f, C(255, 255, 255, (u8)(255 * a)), 1, false);
+        if (i == keymap::N - 1 && keymap::phys[i] == i) drawText(F_TINY, "SELECT", 276, my - ui::inkMid(F_TINY, 'S'), z + 0.004f, C(255, 255, 255, (u8)(255 * a)), 1, false);
     }
     s.returnButton(z + 0.01f, spr::kInputText[2], inRetDy(), state != INPUT);
     ringMid(F_LABEL, spr::kInputText[6], 250, 229, z + 0.01f, al(inReset || (s.buttonsMode && inSel == keymap::N) ? kGreen : kCream, a), 1, kRingDark);

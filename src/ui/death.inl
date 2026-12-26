@@ -335,7 +335,9 @@
     }
 
     void drawFloaties(bool behind, bool top, float z) {
+        if (death.parts.empty()) return;
         if (behind) soft(true); else additive(true);                // the front ones: setBlendFunction(770, 1)
+        imageFilter(img(g_ftue, spr::ftue::death1), true, true);     // drawn some four times its size: smoothed, or its texels show as blocks
         for (auto& p : death.parts) {
             if (p.behind != behind || p.a <= 0) continue;
             C2D_Image im = img(g_ftue, spr::ftue::death1 + p.img);
@@ -345,6 +347,7 @@
             C2D_ImageTint t; C2D_PlainImageTint(&t, p.rgb | ((u32)(255 * p.a) << 24), 1);
             C2D_DrawImageAtRotated(im, x, y, z, -p.rot * 3.14159265f / 180, &t, p.scale, p.scale);
         }
+        imageFilter(img(g_ftue, spr::ftue::death1), false, true);
         if (behind) soft(false); else additive(false);
     }
     // DeathScreen.render's creatures: their bodies only (no bars, intents or names once the player is dead)
@@ -385,7 +388,7 @@
         if (d.stats) C2D_DrawRectSolid(-8, 0, 0.92f, 416, 240, C(0, 0, 0, (u8)(255 * (1 - d.statsT / 0.5f) * 0.6f)));
         else {                                                       // the death line: topPanelInfoFont, BLUE_TEXT_COLOR
             float a = ease::fade(1 - d.textT / 5);
-            if (a > 0 && d.text) drawTextInkCentred(F_BOLD, d.text, 200, (1080 - 720) * kGame, 0.925f, C(135, 206, 235, (u8)(255 * a)));
+            if (a > 0 && d.text) drawTextInkCentred(F_BOLD, d.text, 200, 90, 0.925f, C(135, 206, 235, (u8)(255 * a)));
         }
         drawBannerDyn(0.93f);
         drawAscLine(0.935f);
@@ -396,7 +399,7 @@
         if (d.btnA <= 0.01f || !d.btn) return;
         C2D_Image b = img(g_ftue, spr::ftue::menuBtn);
         float g = d.btnPress ? 0.75f : d.btnTint;                    // clickStarted: LIGHT_GRAY
-        C2D_ImageTint t; C2D_PlainImageTint(&t, C((u8)(255 * g), (u8)(255 * g), (u8)(255 * g), (u8)(255 * d.btnA)), 1);
+        C2D_ImageTint t; C2D_PlainImageTint(&t, C(0, 0, 0, (u8)(255 * d.btnA)), 1 - g);   // the art times g (mixed with black)
         C2D_DrawImageAt(b, 160 - b.subtex->width / 2.0f, d.btnY - b.subtex->height / 2.0f, z, &t, 1, 1);
         u8 tc = (u8)(255 * (d.btnPress ? 0.75f : 0.9f));
         setOutlineColor(C(66, 81, 77)); ui::setShadow(1, 0.25f);    // panelEndTurnFont

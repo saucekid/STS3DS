@@ -115,6 +115,34 @@ struct EventRoomUi : RoomUi {
     void setOpts(std::vector<Opt> o) { opts = std::move(o); focus = 0; optT = 0.5f; pressed = -1; for (int i = 0; i < (int)opts.size(); i++) if (!opts[i].disabled) { focus = i; break; } }
     Opt opt(const std::string& text, bool disabled = false) { Opt o; o.text = text; o.disabled = disabled; return o; }
     Opt cardOpt(const std::string& text, const char* cardId, bool disabled = false, int up = 0) { Opt o = opt(text, disabled); o.card = findCardDef(cardId); o.cardUp = up; return o; }
+    // The language changed on this page: its lines are the event's own texts, names and numbers strung together, so each
+    // is read again, longest piece first, in the new one
+    std::vector<std::pair<std::string, const char* const*>> pieces;
+    void langWas() override {
+        pieces.clear(); if (!tx) return;
+        auto add = [&](const char* const* p) { if (*p && **p) pieces.push_back({*p, p}); };
+        for (int i = 0; i < tx->nDesc; i++) add(&tx->desc[i]);
+        for (int i = 0; i < tx->nOpt; i++) add(&tx->opt[i]);
+        for (auto& e : spr::kCardDescs) add(&e.name);
+        for (auto& e : spr::kRelicText) add(&e.name);
+        for (auto& e : spr::kPotionText) add(&e.name);
+    }
+    std::string again(const std::string& s) const {
+        std::string out;
+        for (size_t i = 0; i < s.size();) {
+            const std::pair<std::string, const char* const*>* best = nullptr;
+            for (auto& p : pieces) if ((!best || p.first.size() > best->first.size()) && !s.compare(i, p.first.size(), p.first)) best = &p;
+            if (best) { out += *best->second; i += best->first.size(); } else out += s[i++];
+        }
+        return out;
+    }
+    void langNow() override {
+        if (pieces.empty()) return;
+        const bool typed = shown >= words.size();
+        setBody(again(body)); if (typed) { shown = words.size(); for (Word& w : words) w.a = w.rise = 1; }
+        for (Opt& o : opts) o.text = again(o.text);
+        pieces.clear(); pieces.shrink_to_fit();
+    }
     void leaveOpt(const std::string& label) { setOpts({opt(label)}); }
 
     // ======== effects
@@ -2012,7 +2040,7 @@ struct EventRoomUi : RoomUi {
             if (w.fx == 1) { ox = rnd(-1, 1) * 0.8f; oy += rnd(-1, 1) * 0.8f; }
             if (w.fx == 2) oy += std::sin(t * 4 + w.x * 0.05f) * 1.6f;
             ui::setShadow(1, 0.25f);   // charDescFont: no border, a shadow
-            drawText(bodyF, w.s.c_str(), std::floor(x0 + w.x + ox + 0.5f), std::floor(y0 + w.y + oy + 0.5f), z, (w.col & 0x00FFFFFF) | ((u32)(255 * w.a) << 24), 0, false);
+            drawText(bodyF, w.s.c_str(), std::floor(x0 + w.x + ox + 0.5f), y0 + w.y + oy, z, (w.col & 0x00FFFFFF) | ((u32)(255 * w.a) << 24), 0, false);
             ui::setShadow(0, 0);
         }
     }
@@ -2060,7 +2088,7 @@ struct EventRoomUi : RoomUi {
             float x = h.x, y = h.y;
             if (h.obtain && h.t > 2.0f) { float u = ease::pow3In((h.t - 2.0f) / 0.6f); y += u * 200; x += u * (170 - x) * 0.4f; w *= 1 - 0.55f * u; }   // shrink(), then down to the deck
             else if (!h.obtain && h.t > 1.9f) a = std::max(0.0f, 1 - (h.t - 1.9f) / 0.6f);   // fadingOut, the last 0.6 s
-            drawCardFace(h.c, x - w / 2, y - w * 0.7f, z + 0.01f + i * 0.001f, w, a);
+            CardGrow grow(h.w, h.w); drawCardFace(h.c, x - w / 2, y - w * 0.7f, z + 0.01f + i * 0.001f, w, a);
         }
         for (const RelicFly& f : relicFlies) {                           // spawnRelicAndObtain: from the middle straight to its slot
             float tx_ = Screen::kRowX + f.slot * s.rowStep(), ty_ = Screen::kRowY;

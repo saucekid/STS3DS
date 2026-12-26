@@ -227,7 +227,7 @@ struct ShopRoomUi : RoomUi {
             C2D_ImageTint t2; C2D_PlainImageTint(&t2, C(204, 230, 230, (u8)(255 * b.a)), 1);
             drawCentred(im, dx, cy + ccy, z + 0.001f, 0, &t2, k * fx, k * fy);
             soft(false);
-            float wob = -std::sin(b.wavy) * 2 * kBub;                  // the words ride the cloud's bob
+            const float wob = 0;                                        // port: the words don't ride the cloud's bob (a pixel or so), to stay sharp
             for (size_t i = 0; i < b.shown; i++) {
                 const Word& wd = b.words[i];
                 if (wd.a < 0.01f || wd.s == "NL") continue;
@@ -426,7 +426,7 @@ struct ShopRoomUi : RoomUi {
             }
             for (int i = 0; i < (int)v.size() && i < (int)scaleOf.size(); i++) {
                 float target = i == focus ? (v[i].kind == KRelic ? 1.25f : 1.0f) : (v[i].kind == KRelic || v[i].kind == KPotion ? 1.0f : 0.75f);
-                if (i == focus) scaleOf[i] = target; else scaleOf[i] += (target - scaleOf[i]) * std::min(1.0f, dt * 9);   // hover() snaps, unhover lerps
+                scaleOf[i] += (target - scaleOf[i]) * std::min(1.0f, dt * (i == focus ? 20 : 9)); if (std::fabs(target - scaleOf[i]) < 0.004f) scaleOf[i] = target;   // unhover lerps; port: up in a few frames, where hover() jumps
             }
             if ((shopSpeech -= dt) <= 0 && bubbles.empty()) {             // updateSpeech
                 shopSpeech = rnd(40, 60);
@@ -632,7 +632,7 @@ struct ShopRoomUi : RoomUi {
         float icon = goldW(false), tw = textWidth(f, b), w = icon + 1 + tw, x0 = std::floor(cx - w / 2 + 0.5f);
         drawGold(x0, cy, false, z);
         ui::setOutlineColor(C(64, 64, 64)); ui::setShadow(1, 0.33f);   // prices: tipHeaderFont, DARK_GRAY border and a shadow
-        drawText(f, b, x0 + icon + 1, std::floor(cy - inkMid(f) + 0.5f), z + 0.0005f, col);
+        drawText(f, b, x0 + icon + 1, cy - inkMid(f), z + 0.0005f, col);
         ui::setOutlineColor(0); ui::setShadow(0, 0);
     }
     // The Buy ribbon: the touchscreen ConfirmButton (GridSelectConfirmButton's art and place, bottom right), sliding
@@ -672,7 +672,7 @@ struct ShopRoomUi : RoomUi {
                     drawCentred(img(g_camp, spr::camp::smoke1), x, y, zi - 0.002f, 0, &gl, 0.9f, 1.1f); additive(false);
                 }
                 C2D_DrawRectSolid(x - w / 2 + 2, y - h / 2 + 3, zi - 0.001f, w, h, C(0, 0, 0, 70));
-                drawCardFace(cardOf(it), x - w / 2, y - h / 2, zi, w);
+                CardGrow grow(kCardW, kCardW / 0.75f); drawCardFace(cardOf(it), x - w / 2, y - h / 2, zi, w);
                 drawPrice(x, y + h / 2 + 6, priceOf(it), priceCol(priceOf(it), g, saleOf(it)), zi + 0.003f);
                 if (saleOf(it)) {                                       // OnSaleTag on the card's corner, pulsing additively
                     C2D_Image tag = img(g_shop, spr::shop::saleTag);
@@ -785,9 +785,9 @@ struct ShopRoomUi : RoomUi {
         };
         float priceY = kPriceY;
         if (Card* k = cardOf(it)) {
-            float w = kCardTW * (0.84f + 0.16f * u), h = w * 1.4f, cy = kMidY + bob + (1 - e) * 10;
+            float w = kCardTW * (0.84f + 0.16f * u), h = w * 1.4f, cy = std::floor(kMidY - h / 2 + (1 - e) * 10 + 0.5f) + h / 2;   // no bob: its words stay sharp
             C2D_DrawRectSolid(ix - w / 2 + 4, cy - h / 2 + 5, zt - 0.001f, w, h, C(0, 0, 0, (u8)(90 * al)));
-            drawCardFace(k, ix - w / 2, cy - h / 2, zt, w, al);
+            CardGrow grow(kCardTW, kCardTW); drawCardFace(k, ix - w / 2, cy - h / 2, zt, w, al);
             if (saleOf(it)) {
                 C2D_Image tag = img(g_shop, spr::shop::saleTag); float tk = 1;
                 drawCentred(tag, ix + w / 2 - 6, cy - h / 2 + 8, zt + 0.01f, 0, nullptr, tk, tk);
@@ -810,7 +810,7 @@ struct ShopRoomUi : RoomUi {
             tips({{pt ? pt->name : p->id, d}});
             priceY = kPriceY - 22;
         } else {
-            float cw = kCardTW * (0.84f + 0.16f * u), cy = kMidY + bob + (1 - e) * 10;
+            float cw = kCardTW * (0.84f + 0.16f * u), cy = kMidY + (1 - e) * 10;
             drawPurgeArt(purgeAvailable ? spr::shop::purge : spr::shop::soldOut, ix, cy, cw * 512 / 300, zt, al);
             char d[200]; std::snprintf(d, sizeof d, "%s25%s", spr::kShopTip[0], spr::kShopTip[1]);
             tips({{spr::kShopTipLabel, d}});
@@ -824,7 +824,7 @@ struct ShopRoomUi : RoomUi {
         drawGold(px0, priceY, true, zt + 0.031f, al);
         u32 pc = priceCol(price, gold(), saleOf(it));
         ui::setOutlineColor(C(64, 64, 64)); ui::setShadow(1, 0.33f);   // tipHeaderFont
-        drawText(F_BIG, pb, px0 + gi + 2, std::floor(priceY - inkMid(F_BIG) + 0.5f), zt + 0.032f, (pc & 0x00FFFFFF) | ((u32)(255 * al) << 24));
+        drawText(F_BIG, pb, px0 + gi + 2, priceY - inkMid(F_BIG), zt + 0.032f, (pc & 0x00FFFFFF) | ((u32)(255 * al) << 24));
         ui::setOutlineColor(0); ui::setShadow(0, 0);
     }
     bool drawScene() override { return false; }
@@ -861,7 +861,7 @@ struct ShopRoomUi : RoomUi {
         const char* lb = tr("Shop");
         float tw = textWidth(F_BODY, lb), w = bi.subtex->width + 3 + tw, ix = bx(kHbX) - w / 2, iy = 214;
         C2D_DrawImageAt(bi, ix, iy - bi.subtex->height / 2.0f, 0.05f, &it, 1, 1);
-        drawText(F_BODY, lb, ix + bi.subtex->width + 3, std::floor(iy - ui::inkMid(F_BODY, 'S') + 0.5f), 0.05f, (kCream & 0x00FFFFFF) | ((u32)(255 * a) << 24), 0);
+        drawText(F_BODY, lb, ix + bi.subtex->width + 3, iy - ui::inkMid(F_BODY, 'S'), 0.05f, (kCream & 0x00FFFFFF) | ((u32)(255 * a) << 24), 0);
         s.iconRow();
     }
     bool covers() const override { return true; }

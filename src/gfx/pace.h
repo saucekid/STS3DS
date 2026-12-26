@@ -10,6 +10,7 @@
 #include <string>
 namespace pace {
 extern bool dry;                 // this step is not drawn: the calls listed in the Makefile's WRAPS do nothing
+extern bool stale; extern void (*stateNow)();   // the UI's blend state has changed since the last draw: sent before the next one
 extern int rate;                 // steps a drawn frame: 1, or 2 at 30 frames a second
 extern bool old;                 // an Old 3DS (2DS): slower, 64 MB
 extern bool small;               // little memory: 16-bit textures (lowmem.cpp), few sounds kept (sfx.cpp)

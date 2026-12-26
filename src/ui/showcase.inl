@@ -19,7 +19,7 @@ void ribbon(const char* label, float y, float z, float a, float k = 0.8f, float 
     C2D_ImageTint bt; C2D_PlainImageTint(&bt, C(0, 0, 0, (u8)(255 * a)), 0.2f);
     soft(true); C2D_DrawImageAtRotated(b, cx, y, z, 0, &bt, kx, ky); soft(false);
     setOutlineColor(C(40, 34, 28, (u8)(255 * a)));
-    drawText(f, t.c_str(), cx, std::floor(y - 21 * kGame * ky * 1.5f - ui::inkMid(f, 'H') + 0.5f), z + 0.001f, C(245, 240, 225, (u8)(255 * a)), 1);
+    drawText(f, t.c_str(), cx, y - 21 * kGame * ky * 1.5f - ui::inkMid(f, 'H'), z + 0.001f, C(245, 240, 225, (u8)(255 * a)), 1);
     setOutlineColor(0);
 }
 static float bob(int i) { return std::sin(svcGetSystemTick() / 268123480.0f * 1.4f + i * 1.7f) * 2.2f; }
@@ -29,7 +29,8 @@ void showCards(const std::vector<Card*>& v, float cx, float top, float z, float 
     const float step = n > 1 ? std::min(w + 6, (span - w) / (n - 1)) : 0;
     for (int i = 0; i < n; i++) {
         const float x = cx - w / 2 + (i - (n - 1) / 2.0f) * step, d = std::fabs(i - (n - 1) / 2.0f);
-        drawCardFace(v[i], std::floor(x), std::floor(top + d * d * 1.2f + bob(i) * 0.5f), z + 0.003f * (n - d), w, a);
+        // no bob, as the relics have: a pixel's worth ticked up and down, and between pixels their words would blur
+        drawCardFace(v[i], std::floor(x), top + std::floor(d * d * 1.2f + 0.5f), z + 0.003f * (n - d), w, a);
     }
 }
 static std::vector<Card*> sample(const std::vector<Card*>& v, int n) {    // n of them, evenly along the list

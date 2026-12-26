@@ -85,6 +85,7 @@
         const float z = 0.90f, ox = top ? 0 : -40, oy = top ? 0 : -240;
         C2D_DrawRectSolid(-8, 0, z, 416, 240, unl.cls >= 0 ? C(26, 51, 64) : C(13, 38, 46));   // (0.1, 0.2, 0.25) / (0.05, 0.15, 0.18)
         additive(true);
+        imageFilter(img(g_ftue, spr::ftue::death1), true, true);     // the rays are stretched: smoothed
         for (auto& k : unl.cones) {                             // from the centre outwards, turning about it; at 1.7 (1.1 in the original), to reach past the touch screen's corners
             if (k.a <= 0.004f) continue;
             C2D_Image im = img(g_ftue, k.img); const float w = im.subtex->width * 1.7f, h = im.subtex->height * 1.7f;
@@ -92,6 +93,7 @@
             C2D_ImageTint t; C2D_PlainImageTint(&t, C(255, (u8)(255 * k.g), 51, (u8)(255 * k.a)), 1);
             C2D_DrawImage(im, &p, &t);
         }
+        imageFilter(img(g_ftue, spr::ftue::death1), false, true);
         for (auto& s : unl.shines) {
             const float x = s.x + ox, y = s.y + oy;
             if (y < -20 || y > 260) continue;
@@ -108,7 +110,7 @@
         const float g = 1 - 0.99f * std::pow(1 - 7.5f / 60, unl.t * 60);
         for (size_t i = 0; i < unl.cards.size(); i++) {
             const float w = kUnlCardW * g;
-            drawCardFace(unl.cards[i], kUnlX[i] - w / 2, 143 - w * 101 / 144, 0.92f + i * 0.004f, w);
+            CardGrow grow(kUnlCardW, kUnlCardW); drawCardFace(unl.cards[i], kUnlX[i] - w / 2, 143 - w * 101 / 144, 0.92f + i * 0.004f, w);
         }
         for (size_t i = 0; i < unl.relics.size(); i++) {
             const RelicDef* d = unl.relics[i]; const float x = kUnlX[i], y = 80;
@@ -135,7 +137,9 @@
         // the note line on unlockBlur (black at 0.5); a new character: the name in its place
         const char* s = unl.cls >= 0 ? spr::kCharName[unl.cls] : spr::kUnlockText[unl.relics.empty() ? 3 : 4];
         C2D_ImageTint bt; C2D_PlainImageTint(&bt, C(0, 0, 0, 128), 1);
+        imageFilter(img(g_ftue, spr::ftue::unlockBlur), true, true);
         C2D_DrawImageAtRotated(img(g_ftue, spr::ftue::unlockBlur), 160, 120, z, 0, &bt, 1.25f, 0.9f);
+        imageFilter(img(g_ftue, spr::ftue::unlockBlur), false, true);
         ui::setShadow(1, 0.25f);
         drawTextInkCentred(unl.cls >= 0 ? F_BIG : F_BODY, s, 160, 120, z + 0.001f, unl.cls >= 0 ? kGold : kCream);
         ui::setShadow(0, 0);

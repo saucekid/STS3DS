@@ -64,11 +64,8 @@ struct RestRoomUi : RoomUi {
     static float rnd(float a, float b) { return a + (b - a) * (std::rand() / (float)RAND_MAX); }
     static int rndi(int n) { return std::rand() % (n + 1); }
 
-    void enter() override {
-        s.beginRoomless(RoomType::Rest);
-        if (!s.inEnding()) music::silenceBGM();                // RestRoom.onPlayerEntry (The Ending's music plays on)
-        sfx::loop("REST_FIRE_WET"); fireVol = 1;
-        int hp = s.c->player.currentHealth, mhp = s.c->player.maxHealth;
+    void makeOpts() {
+        const int mhp = s.c->player.maxHealth;
         bool upgradable = false;
         for (const Card* k : s.c->masterDeck) if (Screen::canPreviewUpgrade(k)) { upgradable = true; break; }
         // RestOption: 30% of max HP, Regal Pillow's 15 on top (its line added to the description)
@@ -89,6 +86,18 @@ struct RestRoomUi : RoomUi {
         }
         // CampfireUI.initializeButtons: Recall last, while the Ruby Key is missing
         if (s.run.finalAct && !s.run.rubyKey) opts.push_back({Recall, true, spr::kRecallOptionText[0], spr::kRecallOptionText[1]});
+    }
+    void langNow() override {                              // the buttons made again, as they stand
+        const std::vector<Opt> was = std::move(opts); opts.clear(); makeOpts();
+        for (size_t i = 0; i < opts.size() && i < was.size(); i++) if (opts[i].kind == was[i].kind) { opts[i].usable = was[i].usable; opts[i].scale = was[i].scale; }
+        msg = lang::moved(msg);
+    }
+    void enter() override {
+        s.beginRoomless(RoomType::Rest);
+        if (!s.inEnding()) music::silenceBGM();                // RestRoom.onPlayerEntry (The Ending's music plays on)
+        sfx::loop("REST_FIRE_WET"); fireVol = 1;
+        makeOpts();
+        const int hp = s.c->player.currentHealth, mhp = s.c->player.maxHealth;
         bubbleAmt = opts.size() > 2 ? 60 : 40;
         // getCampMessage: TEXT 0-3, 4 with more than two buttons, 5-6 under half HP (MathUtils.random: unseeded)
         std::vector<const char*> m = {spr::kCampfireText[0], spr::kCampfireText[1], spr::kCampfireText[2], spr::kCampfireText[3]};
@@ -496,11 +505,11 @@ struct RestRoomUi : RoomUi {
             drawCentred(im, cx + p.x * v.k, cy - p.y * v.k, z, -p.rot * 3.14159265f / 180, &ti, k * (p.fx ? -1 : 1), k * (p.fy ? -1 : 1));
         }
         soft(false);
-        float ty = v.y(540 + 310 + bob / 3);
+        float ty = v.y(540 + 310);   // port: without the bob / 3 (a third of a pixel), to stay sharp
         float ma = std::max(0.0f, std::min(1.0f, (t - 0.2f) / 0.4f));     // port: the message settles in as the cloud fills
         ty -= 6 * (1 - ease::pow3Out(ma));
         ui::setOutlineColor(C(77, 77, 77)); ui::setShadow(1, 0.25f);   // losePowerFont: 0.3 border, a shadow
-        drawText(F_BIG, msg, cx, std::floor(ty - ui::inkMid(F_BIG, 'H') + 0.5f), z + 0.005f, (kCream & 0x00FFFFFF) | ((u32)(255 * ma) << 24), 1);
+        drawText(F_BIG, msg, cx, ty - ui::inkMid(F_BIG, 'H'), z + 0.005f, (kCream & 0x00FFFFFF) | ((u32)(255 * ma) << 24), 1);
         ui::setOutlineColor(0); ui::setShadow(0, 0);
     }
     // the effects' black screen (fadeColor) and the sleep smoke over the room
@@ -578,7 +587,7 @@ struct RestRoomUi : RoomUi {
             float a = shineT > 1.9f ? std::max(0.0f, (2.5f - shineT) / 0.6f) : 1;
             float kick = 0; for (float at : {0.2f, 0.6f, 0.8f}) if (shineT >= at && shineT < at + 0.15f) kick = std::max(kick, 0.04f * (1 - (shineT - at) / 0.15f));
             const float w = 120 * (std::max(0.01f, 1 - std::pow(0.5f, shineT * 12)) + kick);
-            drawCardFace(shown, 200 - w / 2, 120 - w * 1.4f / 2, 0.92f, w, a);
+            CardGrow grow(120, 120); drawCardFace(shown, 200 - w / 2, 120 - w * 1.4f / 2, 0.92f, w, a);
         }
         drawSparks(sparks, 0.93f);
         return true;

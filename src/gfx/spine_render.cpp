@@ -204,8 +204,7 @@ void spineDraw(const spine::Skeleton& sk, const SpineAsset& asset, float x, floa
         else runs[nRuns - 1].count += g_iUsed - start;
     }
     if (g_iUsed == i0) return;
-    GSPGPU_FlushDataCache(vb + v0, sizeof(Vertex) * (g_vUsed - v0));
-    GSPGPU_FlushDataCache(ib + i0, sizeof(u16) * (g_iUsed - i0));
+    // no cache flush here: C3D_FrameEnd writes the whole linear heap out before the GPU starts, as citro2d's vertices need
 
     g_epoch++;
     C2D_Flush();

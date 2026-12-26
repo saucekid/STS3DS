@@ -29,32 +29,45 @@ int ofConsole() {
     return find(c);
 }
 
-static std::unique_ptr<char[]> g_text, g_before;   // the texts point into it; the last language's stays for whatever still shows it
+static std::unique_ptr<char[]> g_text[kCount];     // the texts point into them; each stays once read, for whatever still shows it (0.2 MB)
+static long g_size[kCount] = {};
+static std::vector<const char*> g_was;             // the texts before the last change
 static std::vector<const char*> g_english;         // the header's own
 
 bool use(int i) {
     if (i < 0 || i >= kCount) return false;
     if (i == now) return true;
     if (g_english.empty()) spr::eachText([](const char*& p) { g_english.push_back(p); });
-    std::unique_ptr<char[]> buf; std::vector<const char*> at; unsigned nText = 0, nLabel = 0;
+    std::unique_ptr<char[]> read; std::vector<const char*> at; unsigned nText = 0, nLabel = 0;
     if (i) {
-        char path[40]; std::snprintf(path, sizeof path, "romfs:/lang/%s.bin", kAll[i].code);
-        FILE* f = std::fopen(path, "rb"); if (!f) return false;
-        std::fseek(f, 0, SEEK_END); const long n = std::ftell(f); std::fseek(f, 0, SEEK_SET);
-        if (n > 8) { buf.reset(new char[n + 1]); buf[n] = 0; if (std::fread(buf.get(), 1, n, f) != (size_t)n) buf.reset(); }
-        std::fclose(f);
-        if (!buf || std::memcmp(buf.get(), "STL1", 4)) return false;
-        const unsigned char* h = (const unsigned char*)buf.get(); nText = h[4] | h[5] << 8; nLabel = h[6] | h[7] << 8;
-        for (const char *p = buf.get() + 8, *e = buf.get() + n; p < e; p += std::strlen(p) + 1) at.push_back(p);
+        if (!g_text[i]) {
+            char path[40]; std::snprintf(path, sizeof path, "romfs:/lang/%s.bin", kAll[i].code);
+            FILE* f = std::fopen(path, "rb"); if (!f) return false;
+            std::fseek(f, 0, SEEK_END); const long n = g_size[i] = std::ftell(f); std::fseek(f, 0, SEEK_SET);
+            if (n > 8) { read.reset(new char[n + 1]); read[n] = 0; if (std::fread(read.get(), 1, n, f) != (size_t)n) read.reset(); }
+            std::fclose(f);
+            if (!read || std::memcmp(read.get(), "STL1", 4)) return false;
+        }
+        const char* buf = read ? read.get() : g_text[i].get();
+        const unsigned char* h = (const unsigned char*)buf; nText = h[4] | h[5] << 8; nLabel = h[6] | h[7] << 8;
+        for (const char *p = buf + 8, *e = buf + g_size[i]; p < e; p += std::strlen(p) + 1) at.push_back(p);
         if (nText != g_english.size() || at.size() != nText + 2 * nLabel) return false;   // another build's
     }
     if (std::strcmp(kAll[i].fonts, kAll[now].fonts) && !ui::fontsLoad(kAll[i].fonts)) { ui::fontsLoad(kAll[now].fonts); return false; }
+    g_was.clear(); spr::eachText([](const char*& p) { g_was.push_back(p); });
     size_t k = 0;
     spr::eachText([&](const char*& p) { const char* en = g_english[k]; p = en && i ? at[k] : en; k++; });
     sts::g_labels.clear();
     for (unsigned j = 0; j < nLabel; j++) sts::g_labels[at[nText + 2 * j]] = at[nText + 2 * j + 1];
-    g_before = std::move(g_text); g_text = std::move(buf); now = i;
+    if (read) g_text[i] = std::move(read);
+    now = i;
     return true;
+}
+const char* moved(const char* s) {
+    if (!s || !*s) return s;
+    const char* to = nullptr; size_t k = 0;
+    spr::eachText([&](const char*& p) { const char* w = k < g_was.size() ? g_was[k] : nullptr; k++; if (!to && w && !std::strcmp(w, s)) to = p; });
+    return to ? to : s;
 }
 
 static unsigned small(unsigned c) {

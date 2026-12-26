@@ -11,7 +11,7 @@ namespace ui {
 namespace {
 
 struct Glyph { Tex3DS_SubTexture fill, ring; short xo, yo, w, h; float adv; bool ink; };
-struct FontData { short asc = 0, desc = 0; std::vector<Glyph> g; C3D_Tex* tex = nullptr; bool ok = false; };   // g: one for each of g_chars
+struct FontData { short asc = 0, desc = 0; std::vector<Glyph> g; C3D_Tex *tex = nullptr, *lin = nullptr; bool ok = false; };   // g: one for each of g_chars
 std::vector<unsigned short> g_chars;   // the sheet's code points in order (bake_fonts.py): ASCII from 32 on, then its script's letters
 
 C2D_SpriteSheet g_fonts, g_big;   // g_big: another script's large faces, a sheet of their own
@@ -19,6 +19,8 @@ u32 g_ring = 0; float g_ringA = 0.85f;   // setOutlineAlpha: the ring's alpha x 
 int g_shadowOff = 0; float g_shadowA = 0;   // setShadow   // outline rgb (C2D colours are 0xAABBGGRR)
 FontData g_f[F_COUNT];
 float g_sx = 1;   // Fit: the glyphs' width
+C3D_Tex g_lin[2]; bool g_smooth = false;   // the sheets again, read bilinear (the same texels): for text between pixels or off its size. In 3D an eye's
+                                          // view is shifted by parts of a pixel, so still text must not be smoothed: it would blur
 
 short rd16(FILE* f) { unsigned char b[2]; if (std::fread(b, 1, 2, f) != 2) return 0; return (short)(b[0] | b[1] << 8); }
 
@@ -50,16 +52,43 @@ const Glyph* nextGlyph(const FontData& fd, const char*& p, const char* end) {
     return glyph(fd, cp);
 }
 
-// One line (no '\n'), pen at whole pixels.
+// Text at rest sits on whole pixels, where it is sharp; text that moves would tick along a pixel at a time there. So each
+// line drawn is remembered (its letters, where it was): while it moves it is drawn between the pixels, bilinear, and once it
+// stops it eases onto its pixel over a few frames.
+struct Seen { unsigned key = 0, frame = 0; float x = 0, y = 0, snap = 1; int still = 99; };
+Seen g_seen[1024]; unsigned g_frame = 16;
+float snapOf(const FontData& fd, const char* s, size_t n, float x, float y, bool moving = false) {   // 1 on the pixels .. 0 between them
+    unsigned h = 2166136261u ^ (unsigned)(&fd - g_f) * 97; for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 16777619u;
+    h ^= h >> 15; h |= 1;
+    Seen *best = nullptr, *spare = nullptr; float bd = 12;
+    for (unsigned i = 0; i < 8; i++) {
+        Seen& e = g_seen[(h + i) & 1023];
+        if (g_frame - e.frame > 2) { if (!spare) spare = &e; continue; }
+        const float d = std::fabs(e.x - x) + std::fabs(e.y - y);
+        if (e.key == h && d < bd) { bd = d; best = &e; }
+    }
+    if (!best) { if (spare) { *spare = Seen{}; spare->key = h; spare->frame = g_frame; spare->x = x; spare->y = y; if (moving) { spare->snap = 0; spare->still = 0; } } return moving ? 0 : 1; }
+    if (best->frame != g_frame) {                            // once a frame: the other eye's draw takes what the first one found
+        best->still = moving || bd > 0.004f ? 0 : best->still + 1;
+        best->snap = best->still < 3 ? std::max(0.0f, best->snap - 0.34f) : std::min(1.0f, best->snap + 0.1f);
+        best->frame = g_frame; best->x = x; best->y = y;
+    }
+    return best->snap;
+}
+inline float onPixel(float v, float snap) { const float r = std::floor(v + 0.5f); return snap >= 1 ? r : v + (r - v) * snap; }
+
+// One line (no '\n').
 void drawLine(const FontData& fd, const char* s, size_t n, float x, float y, float z, u32 col, bool outline) {
     if (pace::dry) return;
+    const float snap = snapOf(fd, s, n, x, y), Y = onPixel(y, snap);
+    C3D_Tex* const tex = snap < 1 || g_sx < 1 || g_smooth ? fd.lin : fd.tex;
     C2D_ImageTint t;
     if (g_shadowOff > 0) {   // the font's drop shadow: the fill in black, down-right, under everything
         C2D_PlainImageTint(&t, (u32)(u8)(((col >> 24) & 0xFF) * g_shadowA) << 24, 1.0f);
         float pen = x;
         for (const char *q = s, *qe = s + n; q < qe;) {
             const Glyph* g = nextGlyph(fd, q, qe);
-            if (g->ink) C2D_DrawImageAt({fd.tex, &g->fill}, std::floor(pen + 0.5f) + g->xo + g_shadowOff, std::floor(y + 0.5f) + g->yo + g_shadowOff, z - 0.0002f, &t, g_sx, 1);
+            if (g->ink) C2D_DrawImageAt({tex, &g->fill}, onPixel(pen, snap) + g->xo + g_shadowOff, Y + g->yo + g_shadowOff, z - 0.0002f, &t, g_sx, 1);
             pen += g->adv * g_sx;
         }
     }
@@ -70,8 +99,8 @@ void drawLine(const FontData& fd, const char* s, size_t n, float x, float y, flo
         for (const char *q = s, *qe = s + n; q < qe;) {
             const Glyph* g = nextGlyph(fd, q, qe);
             if (g->ink) {
-                C2D_Image im = {fd.tex, pass ? &g->fill : &g->ring};
-                C2D_DrawImageAt(im, g_sx < 1 ? pen + g->xo * g_sx : std::floor(pen + 0.5f) + g->xo, std::floor(y + 0.5f) + g->yo, z + pass * 0.0002f, &t, g_sx, 1);
+                C2D_Image im = {tex, pass ? &g->fill : &g->ring};
+                C2D_DrawImageAt(im, g_sx < 1 ? pen + g->xo * g_sx : onPixel(pen, snap) + g->xo, Y + g->yo, z + pass * 0.0002f, &t, g_sx, 1);
             }
             pen += g->adv * g_sx;
         }
@@ -129,7 +158,8 @@ bool fontsLoad(const char* set) {
         float W = rd16(f), H = rd16(f); fd.g.assign(n, Glyph{});
         const bool big = g_big && (i == F_BIG || i == F_BANNER || i == F_REG || i == F_LABEL);
         C2D_Image img = C2D_SpriteSheetGetImage(big ? g_big : g_fonts, at[big]++);
-        fd.tex = img.tex; if (*set) C3D_TexSetFilter(fd.tex, GPU_LINEAR, GPU_LINEAR);   // Fit's narrower letters
+        fd.tex = img.tex; C3D_TexSetFilter(fd.tex, GPU_NEAREST, GPU_NEAREST);
+        fd.lin = &g_lin[big]; *fd.lin = *fd.tex; C3D_TexSetFilter(fd.lin, GPU_LINEAR, GPU_LINEAR);
         const Tex3DS_SubTexture& s = *img.subtex;
         auto sub = [&](int px, int py, int w, int h) {
             Tex3DS_SubTexture t;
@@ -162,6 +192,8 @@ Fit::Fit(Font f, const char* s, float maxW, float least) {
 }
 Fit::~Fit() { g_sx = 1; }
 float lineHeight(Font f) { return g_f[f].asc + g_f[f].desc; }
+void textFrame() { g_frame++; }
+void textSmooth(bool on) { g_smooth = on; }
 void setOutlineColor(u32 rgb) { g_ring = rgb & 0x00FFFFFF; }
 void setOutlineAlpha(float a) { g_ringA = a; }
 void setShadow(int off, float alpha) { g_shadowOff = off; g_shadowA = alpha; }
@@ -221,7 +253,8 @@ void drawTextScaled(Font f, const char* s, float x, float cy, float z, u32 col, 
     if (!fd.ok || !s) return;
     if (scale > 0.995f && scale < 1.005f) { drawText(f, s, x, cy - (fd.asc + fd.desc) / 2.0f, z, col, 1, outline); return; }
     size_t n = std::strlen(s);
-    float pen = x - lineWidth(fd, s, n) * scale / 2, top = cy - (fd.asc + fd.desc) * scale / 2;
+    const float full = lineWidth(fd, s, n), pen = x - full * scale / 2, top = cy - (fd.asc + fd.desc) * scale / 2;
+    snapOf(fd, s, n, x - full / 2, cy - (fd.asc + fd.desc) / 2.0f, true);   // it eases onto its pixel once it is full size
     C2D_ImageTint t;
     for (int pass = outline ? 0 : 1; pass < 2; pass++) {
         C2D_PlainImageTint(&t, pass ? col : (g_ring & 0x00FFFFFF) | ((u32)(u8)(((col >> 24) & 0xFF) * g_ringA) << 24), 1.0f);
@@ -229,7 +262,7 @@ void drawTextScaled(Font f, const char* s, float x, float cy, float z, u32 col, 
         for (const char *q = s, *qe = s + n; q < qe;) {
             const Glyph* g = nextGlyph(fd, q, qe);
             if (g->ink) {
-                C2D_Image im = {fd.tex, pass ? &g->fill : &g->ring};
+                C2D_Image im = {fd.lin, pass ? &g->fill : &g->ring};
                 C2D_DrawImageAt(im, px + g->xo * scale * g_sx, top + g->yo * scale, z + pass * 0.0002f, &t, scale * g_sx, scale);
             }
             px += g->adv * scale * g_sx;

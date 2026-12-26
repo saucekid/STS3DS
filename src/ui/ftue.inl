@@ -317,7 +317,7 @@
             float y = std::floor(108 - tl.size() * lh / 2), tx = 24 + std::floor((1 - ft.textA) * 24);   // in from the right with the picture
             drawRuns(tl, f, tx, y, lh, z + 0.002f, a * ft.textA, 0, true);
             char pg[32]; std::snprintf(pg, sizeof pg, "%s%d%s", spr::kTutMainTutLabel[3], ft.page + 1, spr::kTutMainTutLabel[4]);
-            drawText(F_SMALL, pg, 160, std::floor(181 - inkMid(F_SMALL, 'H') + 0.5f), z + 0.002f, C(191, 191, 191, (u8)(255 * a)), 1, false);
+            drawText(F_SMALL, pg, 160, 181 - inkMid(F_SMALL, 'H'), z + 0.002f, C(191, 191, 191, (u8)(255 * a)), 1, false);
             ftButton(ft, spr::kTutMainTutLabel[ft.page >= 2 ? 1 : 0], a, z + 0.003f);
             return;
         }

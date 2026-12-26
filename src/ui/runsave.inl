@@ -27,7 +27,7 @@ static int savedClassIndex() {
 }
 static PlayerClass savedClass() { const int k = savedClassIndex(); return k < 0 ? PlayerClass::Ironclad : (PlayerClass)k; }
 static bool saveExists() { return savedClassIndex() >= 0; }
-static void deleteSave() { for (int k = 0; k < kClassCount; k++) std::remove(savePath(saveSlot(), (PlayerClass)k).c_str()); }
+static void deleteSave() { for (int k = 0; k < kClassCount; k++) { const std::string p = savePath(saveSlot(), (PlayerClass)k); std::remove(p.c_str()); std::remove((p + ".ink").c_str()); } }
 
 // The profile's finished runs (the original's runs/<slot>_<CLASS> folders, a file a run)
 static std::string histPath(int slot) { return "sdmc:/3ds/sts3ds/" + (slot <= 0 ? std::string() : std::to_string(slot) + "_") + "history.txt"; }
@@ -286,7 +286,7 @@ bool continueRun() {
     makeActMap();
     actMap.emeraldX = (int)m.num("emerald_x", -1); actMap.emeraldY = (int)m.num("emerald_y", -1);
     if (m.num("map_rng") > 0) run.mapRng = StsRandom(mapRngSeed((int64_t)seed, actNum()), (int)m.num("map_rng"));
-    mapReset((uint32_t)seed);
+    mapReset((uint32_t)seed); inkLoad();
     for (auto& s : m.items("taken")) { auto p = SaveMap::split(s, ','); int x = std::atoi(p[0].c_str()), y = p.size() > 1 ? std::atoi(p[1].c_str()) : -1;
                                        if (y >= 0 && y < MAP_HEIGHT && x >= 0 && x < MAP_WIDTH) mapVis[y][x].taken = true; }
     for (auto& s : m.items("edges")) mapTakenEdges.push_back((uint32_t)std::strtoul(s.c_str(), nullptr, 10));

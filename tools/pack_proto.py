@@ -1102,11 +1102,27 @@ def main(assets, romfs, build, header):
         madd("map_circle%d" % i, Image.open(os.path.join(mp, "circle%d.png" % i)).convert("RGBA").resize((96, 96), Image.LANCZOS))
     madd("map_dot", Image.open(os.path.join(mp, "dot1.png")).convert("RGBA").resize((5, 5), Image.LANCZOS))
     # Legend: legend2 (512 x 800) at the bottom screen's 240 / 1080 (DungeonMap's own scale for the panel)
-    madd("map_legend", Image.open(os.path.join(mp, "legend2.png")).convert("RGBA").resize((114, 178), Image.LANCZOS))
+    lg = Image.open(os.path.join(mp, "legend2.png")).convert("RGBA").resize((114, 178), Image.LANCZOS); lo = Image.new("RGBA", (114, 188))   # its paper 10 px longer, for the port's rows
+    lo.paste(lg.crop((0, 0, 114, 66)), (0, 0)); lo.paste(lg.crop((0, 66, 114, 116)).resize((114, 60), Image.LANCZOS), (0, 66)); lo.paste(lg.crop((0, 116, 114, 178)), (0, 126)); madd("map_legend", lo)
     for nm in ("guardian", "hexaghost", "slime", "champ", "automaton", "collector", "awakened", "timeeater", "donu"):
         # renderBossIcon: the outline in white, the boss in NOT_TAKEN_COLOR over it
         boss = Image.alpha_composite(Image.open(os.path.join(mp, "bossOutline", nm + ".png")).convert("RGBA"), mul(Image.open(os.path.join(mp, "boss", nm + ".png")).convert("RGBA"), (87, 87, 87)))
         madd("map_boss_" + nm, boss.resize((154, 154), Image.LANCZOS))
+    # drawing on the map (src/ui/mapink.inl): the legend's scroll cut narrow and long, the Ink Bottle in the map's ink and the
+    # three keys' colours, the Pen Nib, and the map's own scribble and cross
+    lg = Image.open(os.path.join(mp, "legend2.png")).convert("RGBA"); lg = lg.crop((56, 172, 490, 690)); lg = lg.resize((round(lg.width * 0.26), round(lg.height * 0.26)), Image.LANCZOS)
+    lw = Image.new("RGBA", (62, lg.height)); lw.paste(lg.crop((0, 0, 31, lg.height)), (0, 0)); lw.paste(lg.crop((lg.width - 31, 0, lg.width, lg.height)), (31, 0))
+    madd("map_inkroll", lw.crop((0, 0, 62, 40))); madd("map_inkroll_m", lw.crop((0, 40, 62, 96)).resize((62, 118), Image.LANCZOS)); madd("map_inkroll_f", lw.crop((0, 96, 62, lw.height)))   # its curl, its paper, its roll
+    def fit(im, px):
+        im = im.crop(im.split()[3].getbbox()); k = px / max(im.size); return pad_clear(shrink_clean(im, (max(1, round(im.width * k)), max(1, round(im.height * k)))))
+    blot = sp.region_image(sp.parse_atlas(os.path.join(assets, "vfx", "vfx.atlas")), os.path.join(assets, "vfx"), "attack/poison")[0].convert("RGBA"); lit = blot.convert("L")
+    blot = blot.split()[3].point(lambda v: max(0, min(255, (v - 110) * 3)))          # the poison's splash without its glow: a blot of ink
+    for i, rgb in enumerate(((17, 34, 51), (170, 34, 51), (34, 119, 51), (34, 85, 153))):   # inkNib's colours
+        im = Image.merge("RGBA", tuple(lit.point(lambda v, k=k: min(255, int(k * (0.8 + 0.4 * v / 255)))) for k in rgb) + (blot,)).rotate(-90 * i, expand=True)
+        madd("map_ink%d" % i, fit(im, 25))
+    madd("map_nib", fit(Image.open(os.path.join(assets, "images", "largeRelics", "penNib.png")).convert("RGBA"), 34))
+    madd("map_rub", fit(Image.open(os.path.join(mp, "purgeWellIcon.png")).convert("RGBA"), 19))
+    madd("map_cross", fit(Image.open(os.path.join(mp, "mapCompleteIcon.png")).convert("RGBA"), 17))
     with open(os.path.join(build, "map.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join(n + ".png" for n in map_names) + "\n")
     # Relics (AbstractRelic.img / outlineImg, 128 px, drawn untrimmed so each keeps its place in the frame), in
     # kRelicDefs order: gfx/relics.t3x holds every relic at the relic bar's size (0.34 of 128: the original's 72 px

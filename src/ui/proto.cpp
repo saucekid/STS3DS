@@ -1,3 +1,4 @@
+#include <atomic>
 #include <malloc.h>
 #include "core/lang.h"
 #include "lang.h"
@@ -321,7 +322,7 @@ bool drawCentred(C2D_Image im, float x, float y, float z, float angle, const C2D
 float startPill(float x, float yc, float z, float a) {
     C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
     C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_sheet, spr::btn_select), x, yc - 7, z, &t, 1, 1);
-    drawText(F_TINY, "START", x + 16, std::floor(yc - ui::inkMid(F_TINY, 'S') + 0.5f), z + 0.0005f, C(255, 255, 255, (u8)(255 * a)), 1, false);
+    drawText(F_TINY, "START", x + 16, yc - ui::inkMid(F_TINY, 'S'), z + 0.0005f, C(255, 255, 255, (u8)(255 * a)), 1, false);
     return 32;
 }
 void draw(C2D_SpriteSheet sh, int i, float x, float y, float z = 0.5f, float s = 1.0f) {
@@ -341,6 +342,12 @@ const CardText* sheetCard(const Card* c) {
     return nullptr;
 }
 const spr::CardDesc* cardDesc(const Card* c) {
+    static std::vector<const spr::CardDesc*> known;   // by the card's place in kCardDefs: asked for many times a frame
+    if (known.empty()) {
+        known.assign(kCardDefCount, nullptr);
+        for (int i = 0; i < kCardDefCount; i++) for (auto& e : spr::kCardDescs) if (!std::strcmp(e.id, kCardDefs[i].id)) { known[i] = &e; break; }
+    }
+    if (c->def >= kCardDefs && c->def < kCardDefs + kCardDefCount) return known[c->def - kCardDefs];
     for (auto& e : spr::kCardDescs) if (!std::strcmp(e.id, c->def->id)) return &e;
     return nullptr;
 }
@@ -353,24 +360,86 @@ std::string upMark(const Card* c) { return !c->upgraded ? "" : !std::strcmp(c->d
 // are freed a frame later (flushCardArt, after C3D_FrameBegin has waited for the GPU), since the last frame drew them.
 struct CardArt { const CardDef* def; C2D_SpriteSheet sh; std::string locked = {}; u32 used = 0; };   // locked: a locked face's file, def null
 std::vector<CardArt> g_cardArt; std::vector<C2D_SpriteSheet> g_cardArtFree; u32 g_artFrame = 0;   // used: the frame it was last asked for
+std::string cardPath(const CardDef* d) {
+    std::string f = "romfs:/cards/"; for (const char* p = d->id; *p; p++) f += std::isalnum((unsigned char)*p) ? *p : '_';
+    return f + ".t3x";
+}
+std::string lockedName(const CardDef* d) {   // the class, type and rarity's locked face (tools/pack_proto.py)
+    const char* col = d->color == CardColor::Colorless ? "COLORLESS" : d->color == CardColor::Green ? "GREEN" : d->color == CardColor::Blue ? "BLUE" : d->color == CardColor::Purple ? "PURPLE" : "RED";
+    return std::string("locked_") + col + (d->type == CardType::Attack ? "_ATTACK_" : d->type == CardType::Power ? "_POWER_" : "_SKILL_")
+           + (d->rarity == CardRarity::Rare ? "RARE" : d->rarity == CardRarity::Uncommon ? "UNCOMMON" : "COMMON");
+}
+CardArt* heldArt(const CardDef* d, const std::string& locked) {   // d null: the locked face of that name
+    for (auto& a : g_cardArt) if (d ? a.def == d : !a.def && a.locked == locked) { a.used = g_artFrame; return &a; }
+    return nullptr;
+}
 C2D_SpriteSheet cardSheet(const CardDef* d) {
-    for (auto& a : g_cardArt) if (a.def == d) { a.used = g_artFrame; return a.sh; }
-    char path[96] = "romfs:/cards/"; size_t n = std::strlen(path);
-    for (const char* p = d->id; *p && n < sizeof path - 5; p++) path[n++] = std::isalnum((unsigned char)*p) ? *p : '_';
-    std::strcpy(path + n, ".t3x");
-    C2D_SpriteSheet sh = C2D_SpriteSheetLoad(path);
+    if (CardArt* a = heldArt(d, {})) return a->sh;
+    C2D_SpriteSheet sh = C2D_SpriteSheetLoad(cardPath(d).c_str());
     g_cardArt.push_back({d, sh, {}, g_artFrame});
     return sh;
 }
-C2D_SpriteSheet lockedSheet(const CardDef* d) {   // the class, type and rarity's locked face (tools/pack_proto.py)
-    static const char* const kCol[] = {"RED", "GREEN", "BLUE", "PURPLE", "COLORLESS"};
-    const char* col = d->color == CardColor::Colorless ? kCol[4] : d->color == CardColor::Green ? kCol[1] : d->color == CardColor::Blue ? kCol[2] : d->color == CardColor::Purple ? kCol[3] : kCol[0];
-    const std::string f = std::string("locked_") + col + (d->type == CardType::Attack ? "_ATTACK_" : d->type == CardType::Power ? "_POWER_" : "_SKILL_")
-                        + (d->rarity == CardRarity::Rare ? "RARE" : d->rarity == CardRarity::Uncommon ? "UNCOMMON" : "COMMON");
-    for (auto& a : g_cardArt) if (a.locked == f) { a.used = g_artFrame; return a.sh; }
+C2D_SpriteSheet lockedSheet(const CardDef* d) {
+    const std::string f = lockedName(d);
+    if (CardArt* a = heldArt(nullptr, f)) return a->sh;
     C2D_SpriteSheet sh = C2D_SpriteSheetLoad(("romfs:/cards/" + f + ".t3x").c_str());
     g_cardArt.push_back({nullptr, sh, f, g_artFrame});
     return sh;
+}
+// The Card Library's faces, read ahead of the scroll: a file is ~50 ms to read and unpack, so a thread does both and
+// leaves the sheet as if stored unpacked; the main one only copies it into its texture. One file at a time (`at`).
+namespace artq {
+struct Want { const CardDef* def; std::string locked; };
+Thread g_th = nullptr; LightEvent g_go; std::atomic<bool> g_run{false}; std::atomic<int> g_at{0};   // 0 free, 1 the thread's, 2 read
+Want g_job; std::string g_raw;
+std::string pathOf(const Want& w) { return w.def ? cardPath(w.def) : "romfs:/cards/" + w.locked + ".t3x"; }
+void read() {
+    g_raw.clear();
+    std::string path = pathOf(g_job), in; const std::string low = pace::lowPath(path.c_str()); if (!low.empty()) path = low;
+    FILE* f = std::fopen(path.c_str(), "rb"); if (!f) return;
+    std::fseek(f, 0, SEEK_END); in.resize(std::ftell(f)); std::rewind(f);
+    const bool ok = std::fread(&in[0], 1, in.size(), f) == in.size(); std::fclose(f);
+    const size_t head = in.size() > 5 ? 5 + 12 * ((u8)in[0] | (u8)in[1] << 8) : in.size();   // tex3ds: its header, 12 bytes a picture, then the packed texels
+    if (!ok || in.size() < head + 4) return;
+    decompressType type; size_t size = 0;
+    if (decompressHeader(&type, &size, nullptr, &in[head], in.size() - head) < 0 || !size || size >= 1u << 24) return;
+    g_raw.resize(head + 4 + size); std::memcpy(&g_raw[0], in.data(), head);
+    g_raw[head] = 0; for (int i = 0; i < 3; i++) g_raw[head + 1 + i] = (char)(size >> (8 * i));                    // DECOMPRESS_DUMMY
+    if (!decompress(&g_raw[head + 4], size, nullptr, &in[head], in.size() - head)) g_raw.clear();
+}
+void main(void*) { while (g_run) { LightEvent_Wait(&g_go); if (g_run && g_at == 1) { read(); g_at = 2; } } }
+void stop() { if (g_th) { g_run = false; LightEvent_Signal(&g_go); threadJoin(g_th, U64_MAX); threadFree(g_th); g_th = nullptr; } }
+void step(const std::vector<Want>& v) {     // once a frame: the faces wanted, the most wanted first
+    if (!g_th && !g_run) {
+        g_run = true; LightEvent_Init(&g_go, RESET_ONESHOT);
+        s32 prio = 0x30; svcGetThreadPriority(&prio, CUR_THREAD_HANDLE); prio = std::min<s32>(prio + 1, 0x3F);
+        bool isNew = false; APT_CheckNew3DS(&isNew);
+        if (isNew) g_th = threadCreate(main, nullptr, 32 * 1024, prio, 2, false);
+        if (!g_th) g_th = threadCreate(main, nullptr, 32 * 1024, prio, -2, false);
+    }
+    const Want* next = nullptr;
+    for (auto& w : v) if (!heldArt(w.def, w.locked) && !next) next = &w;
+    if (g_at == 2) {
+        bool still = false; for (auto& w : v) still |= w.def == g_job.def && w.locked == g_job.locked;
+        if (still && !heldArt(g_job.def, g_job.locked)) {
+            C2D_SpriteSheet sh = g_raw.empty() ? nullptr : C2D_SpriteSheetLoadFromMem(g_raw.data(), g_raw.size());
+            if (sh && C2D_SpriteSheetCount(sh)) pace::shrink(C2D_SpriteSheetGetImage(sh, 0).tex);
+            if (!sh) sh = C2D_SpriteSheetLoad(pathOf(g_job).c_str());
+            g_cardArt.push_back({g_job.def, sh, g_job.locked, g_artFrame});
+        }
+        std::string().swap(g_raw); g_at = 0;
+    } else if (next && g_at == 0) {
+        g_job = *next;
+        if (g_th) { g_at = 1; LightEvent_Signal(&g_go); }
+        else g_cardArt.push_back({g_job.def, C2D_SpriteSheetLoad(pathOf(g_job).c_str()), g_job.locked, g_artFrame});
+    }
+    if (pace::small || linearSpaceFree() > 12 * 1024 * 1024) return;    // a whole tab's would fill the memory: the one not wanted for longest goes
+    size_t o = g_cardArt.size();
+    for (size_t i = 0; i < g_cardArt.size(); i++) if (g_artFrame - g_cardArt[i].used > 30 && (o == g_cardArt.size() || g_cardArt[i].used < g_cardArt[o].used)) o = i;
+    if (o == g_cardArt.size()) return;
+    if (g_cardArt[o].sh) g_cardArtFree.push_back(g_cardArt[o].sh);
+    g_cardArt.erase(g_cardArt.begin() + o);
+}
 }
 template <class Keep> void evictCardArt(Keep keep) {
     for (size_t i = 0; i < g_cardArt.size();)
@@ -713,10 +782,19 @@ CardFit fitCard(const Card* card, float w, const Card* before = nullptr) {
 // a soft shadow, no ring. Fonts: the game's Kreon, at the size that reads: 9 px in hand (the game's 24 px card font
 // would be 5.8 px on a 72 px card), 12 px on the 150 px inspected card (exactly the game's 24 at half size).
 void faceFilter(C2D_Image im, bool on);
+// While one lives, the cards drawn grow and shrink between these two widths (a highlighted one). Laid out anew at every
+// width, their words changed line breaks and face on the way: now they keep the smaller size's lines, at both ends too.
+// Where those don't fit (a text cut there, a larger face at the other end) the one layout, scaled, gives way to the other.
+float g_grow0 = 0, g_grow1 = 0;
+const CardFit* g_growFit = nullptr;     // the card's layout at g_grow0, where the caller keeps it (the library)
+void growTo(std::vector<float>& g, int focus) {   // a tick: the focused card up in a few frames, the rest back down
+    for (int i = 0; i < (int)g.size(); i++) { float& v = g[i]; const float t = i == focus; v += (t - v) * (t > 0 ? 0.33f : 0.15f); if (std::fabs(t - v) < 0.02f) v = t; }
+}
+struct CardGrow { float a = g_grow0, b = g_grow1; CardGrow(float w0, float w1) { g_grow0 = w0; g_grow1 = w1; } ~CardGrow() { g_grow0 = a; g_grow1 = b; } CardGrow(const CardGrow&) = delete; };
+void cardFaceText(const Card* card, float x, float y, float z, float w, float alpha, bool dim, const Card* before, const CardFit* small = nullptr, float k = 1);   // small: laid out at w / k
 void drawCardFace(const Card* card, float x, float y, float z, float w, float alpha = 1, bool dim = false, const Card* before = nullptr) {
     if (pace::dry) return;
-    bool large = w > 100;
-    const bool hi = w > 74;   // past the hand's 72 px the inspect size's picture, scaled down: the small one was blown up a third at 96
+    const bool hi = w > 74 || (g_grow1 > 74 && w > g_grow0 + 0.3f);   // past the hand's 72 px the inspect size's picture, scaled down: the small one was blown up a third at 96
     float H = w * 101 / 72;
     C2D_ImageTint tint; C2D_AlphaImageTint(&tint, alpha);
     float sc = hi ? w / 150.0f : w / 72.0f;
@@ -741,6 +819,24 @@ void drawCardFace(const Card* card, float x, float y, float z, float w, float al
         if (smooth) faceFilter(corner, false);
     }
     if (smooth) faceFilter(face, false);
+    if (g_grow1 > g_grow0 && g_grow0 >= 60 && g_grow1 <= 100) {
+        CardFit own; if (!g_growFit) own = fitCard(card, g_grow0, before);
+        const CardFit& f = g_growFit ? *g_growFit : own;
+        if ((!f.cut && !f.tCut) || std::fabs(w - g_grow0) < 0.3f) { cardFaceText(card, x, y, z, w, alpha, dim, before, &f, w / g_grow0); return; }
+    }
+    if (g_grow1 <= 0 || std::fabs(w - g_grow0) < 0.3f || std::fabs(w - g_grow1) < 0.3f) { cardFaceText(card, x, y, z, w, alpha, dim, before); return; }
+    float u = g_grow1 > g_grow0 ? std::max(0.0f, std::min(1.0f, (w - g_grow0) / (g_grow1 - g_grow0))) : 1;
+    C3D_Mtx view; C2D_Flush(); C2D_ViewSave(&view); ui::textSmooth(true);
+    for (int k = 0; k < 2; k++) {
+        const float w0 = k ? g_grow1 : g_grow0, al = alpha * std::max(0.0f, k ? (u - 0.4f) / 0.6f : 1 - 2.5f * u); if (al < 0.01f) continue;
+        C2D_ViewTranslate(x, y); C2D_ViewScale(w / w0, w / w0);
+        cardFaceText(card, 0, 0, z + k * 0.0005f, w0, al, dim, before);
+        C2D_Flush(); C2D_ViewRestore(&view);
+    }
+    ui::textSmooth(false);
+}
+void cardFaceText(const Card* card, float x, float y, float z, float w, float alpha, bool dim, const Card* before, const CardFit* small, float k) {
+    const bool large = w > 100; const float H = w * 101 / 72;
     auto fade = [&](u32 col) { return (col & 0x00FFFFFF) | ((u32)(((col >> 24) & 0xFF) * alpha) << 24); };
     char b[96];
     if (card->cost >= 0 && w >= 40 && !card->isLocked && !card->unseen) {
@@ -754,20 +850,21 @@ void drawCardFace(const Card* card, float x, float y, float z, float w, float al
         setOutlineColor(0);
     }
     if (w < 60) return;   // flying to or from a pile: too small for text
-    CardFit fit = fitCard(card, w, before);
+    CardFit own; if (!small) own = fitCard(card, w, before);
+    const CardFit& fit = small ? *small : own; const float half = ((int)fit.lines.size() - 1) * fit.lh / 2;   // the block about its middle
     float tcx = x + w / 2, tcy = y + H * (0.5f - 175.0f / 420);
     u32 tcol = fade(card->upgraded ? kGreen : C(255, 255, 255));
     setOutlineColor(C(89, 89, 89));                                              // cardTitleFont borderColor 0.35
-    if (fit.tFit < 1) { ui::Fit q(fit.tFit); drawText(fit.tf, fit.title, tcx, std::floor(tcy - inkMid(fit.tf, 'H') + 0.5f), z + 0.002f, tcol, 1); }
-    else if (fit.tScale >= 0.999f) drawText(fit.tf, fit.title, tcx, std::floor(tcy - inkMid(fit.tf, 'H') + 0.5f), z + 0.002f, tcol, 1);
+    if (fit.tFit < 1) { ui::Fit q(fit.tFit); drawText(fit.tf, fit.title, tcx, tcy - inkMid(fit.tf, 'H'), z + 0.002f, tcol, 1); }
+    else if (fit.tScale >= 0.999f) drawText(fit.tf, fit.title, tcx, tcy - inkMid(fit.tf, 'H'), z + 0.002f, tcol, 1);
     else drawTextScaled(fit.tf, fit.title, tcx, tcy, z + 0.002f, tcol, fit.tScale);
     setOutlineColor(0);
     const char* const kType[] = {tr("Attack"), tr("Skill"), tr("Power"), tr("Status"), tr("Curse")};   // SingleCardViewPopup
     // renderCardTypeText: panelNameFont in CARD_TYPE_COLOR (0.35 grey), 40 of 840 px below the middle, 3 px right
     const ui::Font ty = w < 135 ? F_CARD : F_SMALL;   // the plate is narrower than 11 px letters on the mid sizes
-    if (large) { ui::Fit q(ty, kType[(int)card->type], w * 0.2f); drawText(ty, kType[(int)card->type], x + w / 2 + 0.75f, std::floor(y + H / 2 + H * 40 / 840 - inkMid(ty, 'k') + 0.5f), z + 0.002f, fade(C(89, 89, 89)), 1, false); }   // too small to read in hand
+    if (large) { ui::Fit q(ty, kType[(int)card->type], w * 0.17f); drawText(ty, kType[(int)card->type], x + w / 2 + 0.75f, y + H / 2 + H * 40 / 840 - inkMid(ty, 'k'), z + 0.002f, fade(C(89, 89, 89)), 1, false); }   // too small to read in hand
     ui::Fit q(fit.dFit);
-    drawRuns(fit.lines, fit.df, x + w / 2, y + fit.firstMid - inkMid(fit.df, 'H'), fit.lh, z + 0.002f, alpha, 1, true);
+    drawRuns(fit.lines, fit.df, x + w / 2, y + (fit.firstMid + half) * k - half - inkMid(fit.df, 'H'), fit.lh, z + 0.002f, alpha, 1, true);
 }
 
 
@@ -882,7 +979,7 @@ u32 pressed() {
                           default: return 0; }
 }
 int act = STS3DS_ACTDEMO, keys = STS3DS_KEYS, emerald = STS3DS_EMERALD, enddemo = STS3DS_ENDDEMO, cls = -1, hp = 0; char room = 0;
-int asc = 0, daily = 0, loop = 0, tray = 0, view = 0;   // view=N: pile view N (1 the deck, 4 the map) at 8 s
+int asc = 0, daily = 0, loop = 0, tray = 0, view = 0, ink = 0;   // view=N: pile view N (1 the deck, 4 the map) at 8 s
 std::string pots, mods, blights;   // mods=Draft,Midas (a Custom run); daily=1; loop=N: Endless, N times round; blights=TimeMaze; tray=N: the relic tray at 8 s, its Nth item read; room=C: the boss chest
          // pots=Fire Potion,StancePotion: the belt; asc=N: the ascension level
 int gold = 0, nopre = 0; std::string relics, event, deck, mpow, language;   // deck=Glacier,Multi-Cast: in place of the starting one; mpow=7: Poison on every monster
@@ -906,7 +1003,7 @@ void load() {
             char* e = std::strchr(l, '='); if (!e) continue;
             *e++ = 0; e[std::strcspn(e, "\r\n")] = 0; const std::string k = l; const int v = std::atoi(e);
             if (k == "act") act = v; else if (k == "lang") language = e; else if (k == "keys") keys = v; else if (k == "emerald") emerald = v; else if (k == "enddemo") enddemo = v; else if (k == "cls") cls = v;
-            else if (k == "ftue") ftue = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "toast") toast = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
+            else if (k == "ftue") ftue = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "ink") ink = v; else if (k == "toast") toast = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
         }
         std::fclose(f);
     }
@@ -1004,12 +1101,23 @@ constexpr float kGame = 400.0f / 1920.0f;      // the game's 1920-wide pixels ->
 static bool g_soft = false;   // soft() held: additive(false) goes back to soft (colour-only), not to writing depth
 // The blend and depth-write state is remembered and only sent when it changes: each change breaks citro2d's batch.
 static int g_bAdd = -1, g_dCol = -1, g_sEpoch = -1;       // -1: not known
+// A change waits for something to draw with it (pace.cpp calls stateNow before a draw or a flush): most are taken back first.
+static int g_wAdd = 0, g_wCol = 0;                        // what was asked for last
 int g_stateSet = 0, g_stateSkip = 0;                      // dev: changes sent and saved
-static void stateSync() { if (g_sEpoch != gfx::spineEpoch()) { g_sEpoch = gfx::spineEpoch(); g_bAdd = 0; g_dCol = 0; } }   // spineDraw leaves the plain state
+static void stateSync() { if (g_sEpoch != gfx::spineEpoch()) { g_sEpoch = gfx::spineEpoch(); g_bAdd = g_wAdd = 0; g_dCol = g_wCol = 0; pace::stale = false; } }   // spineDraw leaves the plain state
 void stateLost() { stateSync(); g_dCol = -1; }            // C2D_Prepare set citro2d's own depth test
+static void stateNow();
 static void setState(int add, int col) {
     stateSync();
-    if (add == g_bAdd && col == g_dCol) { g_stateSkip++; return; }
+    g_wAdd = add; g_wCol = col;
+    pace::stale = add != g_bAdd || col != g_dCol; pace::stateNow = stateNow;
+    if (!pace::stale) g_stateSkip++;
+}
+static void stateNow() {
+    stateSync();
+    pace::stale = false;                                  // first: the flush below comes back here
+    const int add = g_wAdd, col = g_wCol;
+    if (add == g_bAdd && col == g_dCol) return;
     g_stateSet++;
     C2D_Flush();
     if (add != g_bAdd) {
@@ -1020,7 +1128,7 @@ static void setState(int add, int col) {
     g_bAdd = add; g_dCol = col;
 }
 void additive(bool on) { setState(on, on || g_soft); }
-void stateAgain() { stateLost(); setState(g_bAdd > 0, g_bAdd > 0 || g_soft); }   // after a C2D_Prepare
+void stateAgain() { stateLost(); setState(g_wAdd > 0, g_wAdd > 0 || g_soft); }   // after a C2D_Prepare
 // Soft, normally blended sprites (fog, dust, smoke, clouds, puffs) get the additive rule too: tested against depth,
 // writing none. Their half-clear rims would otherwise write depth and leave a dark ring wherever something drawn later
 // sits behind them.
@@ -1053,7 +1161,7 @@ void faceFilter(C2D_Image im, bool on) {
 void soft(bool on) {   // the main sheet's puffs and fog are drawn at two to four times their size: smoothed while they are
     stateSync(); if (g_bAdd < 0) additive(false);
     if (on != g_soft) { if (on ? LinearFx::depth++ == 0 : --LinearFx::depth == 0) sheetFilter(g_sheet, on); }
-    g_soft = on; setState(g_bAdd, on); }
+    g_soft = on; setState(g_wAdd, on); }
 #include "ui/stereo.h"
 // Monster display names (localization monsters.json NAME, generated).
 const char* monsterName(const std::string& id) {
@@ -1157,6 +1265,8 @@ struct RoomUi {
     virtual void enter() {}
     virtual void tick() {}                                        // once a frame, before the screen's own effects
     virtual bool input(u32 down, u32 up, u32 held) { return false; }   // true: consumed (the views and the relic bar go first)
+    virtual void langWas() {}                                     // the language is about to change / has changed: its stored texts
+    virtual void langNow() {}
     virtual void drawTop() {}                                     // over the room's scene, under the banner and rewards
     virtual void drawBottom() {}                                  // the touch screen, when no reward screen is up
     virtual bool covers() const { return false; }                 // true: drawBottom replaces the combat's touch screen
@@ -1225,6 +1335,7 @@ struct Screen {
     int viewSel = -1, viewTapX = 0, viewTapY = 0; bool viewTapMoved = false;                                // the pile card shown large on the top screen
     float selT = 0, liftA = 0;                       // the picked card's black (SingleCardViewPopup); OverlayMenu's black screen as it lifts
     int viewPile = 0; float viewScroll = 0, viewT = 0, viewDragS = 0, viewVel = 0; int viewDragY = -1;
+    std::vector<float> viewGrow;   // each card's step up under the focus, 0 .. 1
     std::vector<float> viewRise;   // MasterDeckViewScreen.hideCards: each card starts 100-200 px under its slot, then cardLerpSnap   // viewVel: the scroll target
     // The inspect view (SingleCardViewPopup): open on L (tap: stays open; hold: a peek that closes on release),
     // closed by B / L / a tap off the hand. viewUpgrade is the View Upgrade checkbox, kept between cards as in the game.
@@ -3422,7 +3533,7 @@ struct Screen {
         if (gsel.done) gsel.done(picked);
     }
     float viewMax() const {
-        if (viewPile == 4) return mapSpan();
+        if (viewPile == 4) return mapSpan() + kMapPull;
         if (viewPile == 6) { int rows = (trayN() + 5) / 6; return std::max(0.0f, kTrayY + rows * kTrayH + 40 - 240); }
         int n = (int)pileFor(viewPile).size(), rows = (n + 3) / 4;
         return std::max(0.0f, gridY0() + rows * 108.0f + 40 - 240);          // room under the last row for Return
@@ -3431,7 +3542,10 @@ struct Screen {
     // arrow (SortHeaderButton: isAscending starts false) and sorts by it. The order stays for the run's next look
     int sortBy = 0; bool sortAsc[4] = {}, sortTouched = false; int sortPress = -1;   // sortTouched: open() shows the order obtained until a click
     static constexpr float kSortH = 28;
-    float gridY0() const { return viewPile == 1 ? 8 + kSortH : 8; }
+    // A choice of a few cards (Toolbox, Discovery, Nilry's Codex) stands in the middle, as the game's does, not in the corner
+    bool gridFew() const { return viewPile == 5 && !gsel.offer.empty() && gsel.offer.size() < 4; }
+    float gridX0() const { return gridFew() ? 160 - (gsel.offer.size() * 80.0f - 8) / 2 : 4; }
+    float gridY0() const { return gridFew() ? 62 : viewPile == 1 ? 8 + kSortH : 8; }
     int sortAt(int px, int py) const { return viewPile == 1 && py + viewScroll >= 2 && py + viewScroll < 6 + kSortH ? std::min(3, std::max(0, px / 80)) : -1; }
     void sortClick(int i) {
         sortAsc[i] = !sortAsc[i]; sortBy = i; sortTouched = true; viewSel = -1; sfx::play("UI_CLICK_1", 1, 0.8f);
@@ -3483,6 +3597,7 @@ struct Screen {
     }
     void closeView() {                                    // CancelButton / TopPanel: MAP_CLOSE at 0.05 when it's the map
         if (viewPile == 4) sfx::play("MAP_CLOSE", 1, 1 + frand(-0.05f, 0.05f))   /* play(key, pitchVariation) */;
+        if (viewPile == 4) { ink.on = ink.touch = false; inkSave(); }
         viewPile = 0;
     }
     void openView(int k) {
@@ -3492,7 +3607,7 @@ struct Screen {
         else if (k == 4) sfx::play(std::rand() & 1 ? "MAP_OPEN" : "MAP_OPEN_2", 1, 1 + frand(-0.1f, 0.1f));   // DungeonMapScreen.open
         else if (k == 6) sfx::play("DECK_OPEN", 1, 0.9f);                    // the relics' page (TopPanel)
         if (k != 4 && k != 6) cnt = (int)pileFor(k).size();
-        viewRise.assign(cnt, 0);
+        viewRise.assign(cnt, 0); viewGrow.assign(cnt, 0);
         for (float& r : viewRise) r = (100 + std::rand() % 101) * 0.32f;   // at the grid's 72 / 225 of the game's card
         trayK.assign(k == 6 ? cnt : 0, 0.75f); popShown = -1; popOut = 0; popT = 1;
         viewT = 0; viewScroll = k == 4 ? mapScrollAtNode(mapCurY) : 0; viewDragY = -1; viewVel = viewScroll; retX = -400 * kRetK; retGlow = 0; retPress = false; viewSel = -1;
@@ -3516,6 +3631,7 @@ struct Screen {
             return false;
         }
         if (viewPile == 4 && (scrollWait > 0 || mcircle.on || pickWait > 0 || fadeDir)) return true;   // the intro, a pick
+        if (viewPile == 4 && inkInput(down, up, held, t)) return true;
         if (viewPile == 4 && mapTravelInput(down, up, held, t)) return true;
         const bool canClose = viewPile != 4 || mapDismissable;
         int n = viewPile == 4 ? 0 : viewPile == 6 ? trayN() : (int)pileFor(viewPile).size();
@@ -3579,8 +3695,8 @@ struct Screen {
         }
         if ((held & KEY_TOUCH) && viewDragY >= 0 && (std::abs(t.px - viewTapX) > 6 || std::abs(t.py - viewTapY) > 6)) viewTapMoved = true;
         if ((up & KEY_TOUCH) && viewDragY >= 0 && !viewTapMoved && n) {   // a tap, not a drag: pick that card
-            int col = (viewTapX - 4) / 80, row = (int)((viewTapY + viewScroll - gridY0()) / 108), i = row * 4 + col;
-            float cx = viewTapX - 4 - col * 80.0f, cy = viewTapY + viewScroll - gridY0() - row * 108.0f;
+            int col = (int)std::floor((viewTapX - gridX0()) / 80), row = (int)std::floor((viewTapY + viewScroll - gridY0()) / 108), i = row * 4 + col;
+            float cx = viewTapX - gridX0() - col * 80.0f, cy = viewTapY + viewScroll - gridY0() - row * 108.0f;
             if (viewPile == 6) { int r = trayAt(viewTapX, viewTapY); if (r >= 0) { relicSel = relicSel == r ? -1 : r; relicRung(r); } }
             else if (col >= 0 && col < 4 && cx < 72 && cy >= 0 && cy < 105 && i < n) { if (viewPile == 5) gridPick(i); else viewSel = viewSel == i ? -1 : i; }
         }
@@ -3688,7 +3804,7 @@ struct Screen {
         int n = (int)c->hand.size();
         bool over = c->outcome() != Combat::Outcome::Ongoing;
         if (!inspecting) {
-            if ((down & KEY_L) && n && !over && touchCard < 0 && !targeting) {
+            if ((down & KEY_L) && n && !over && touchCard < 0 && !targeting && enemyInspect < 0) {   // (there L steps between the units)
                 inspecting = true; inspectT = 0; lHeld = 0; focus = std::min(focus, n - 1);
                 return true;
             }
@@ -4440,20 +4556,6 @@ struct Screen {
                     drawText(F_BOLD, b, a.ix - 30 * kGame, a.iy + bob + 12 * kGame - 2, 0.667f, C(255, 255, 255, (u8)(255 * a.intentA)), 0);
                     soft(false);
                 }
-                // FlashIntentEffect: every 0.17 s for 1 s a copy of the intent grows from nothing to 5x (Interpolation.fade)
-                // and fades (alpha duration / 2), additive
-                if (a.intentFlashLeft > 0) { if (--a.intentFlashSpawn <= 0) { a.intentFlash.push_back(0); a.intentFlashSpawn = 10; } a.intentFlashLeft--; }
-                if (!a.intentFlash.empty() && a.intentSpr >= 0 && m->intent != Intent::Stun) {
-                    LinearFx lfx;
-                    additive(true);
-                    for (size_t i = 0; i < a.intentFlash.size();) {
-                        float dur = 1 - a.intentFlash[i] / 60.0f, sc = ease::lerp(5, 0.01f, ease::fade(dur));
-                        C2D_ImageTint t; C2D_PlainImageTint(&t, C(255, 255, 255, (u8)(255 * dur / 2)), 0);
-                        C2D_DrawImageAtRotated(img(g_sheet, a.intentSpr), a.ix, a.iy, 0.655f, 0, &t, sc, sc);
-                        if (++a.intentFlash[i] >= 60) a.intentFlash.erase(a.intentFlash.begin() + i); else i++;
-                    }
-                    additive(false);
-                }
             }
         };
         if (!ownScene) {
@@ -4473,13 +4575,14 @@ struct Screen {
         const bool under = roomUi && roomUi->underFx();
         if (under) roomUi->drawTop();
 
-        const int reticleAt = aimedAt();
-        for (int i = 0; i < (int)alive.size(); i++) {   // updateReticle: in at 3/s, springing out from 15 px inside over 1 s
-            Anim& r = animOf(alive[i]);
-            if (i == reticleAt) { r.retA = std::min(1.0f, r.retA + 3.0f / 60); r.retT = std::min(1.0f, r.retT + 1.0f / 60); } else r.retA = r.retT = 0;
+        if (!ownScene) { enemyNames(); intentFlashes(); }   // AbstractMonster.render's last, and its FlashIntentEffects over every monster
+        std::vector<Creature*> units(alive.begin(), alive.end()); units.push_back(&c->player);
+        for (Creature* u : units) {                     // updateReticle: in at 3/s, springing out from 15 px inside over 1 s
+            Anim& r = animOf(u);
+            if (reticled(u)) { r.retA = std::min(1.0f, r.retA + 3.0f / 60); r.retT = std::min(1.0f, r.retT + 1.0f / 60); } else r.retA = r.retT = 0;
         }
-        if (reticleAt >= 0 && reticleAt < (int)alive.size()) {   // the game's reticle corners around the target
-            Monster* m = alive[reticleAt]; Anim& am = skeletonFor(m); float h = am.top + 10;
+        for (Creature* m : units) if (!ownScene && animOf(m).retA > 0) {   // the game's reticle corners around the target
+            Anim& am = skeletonFor(m); float h = am.top + 10;
             float w = 2.0f * (am.left < am.right ? am.left : am.right) + 10;     // centred on the feet; weapons stick out
             if (w < 30) w = 30;
             float cx = creatureX(m), x0 = cx - w / 2, y0 = creatureFloor(m) - h + 5;
@@ -4559,7 +4662,6 @@ struct Screen {
         if (rwMode != RW_NONE && viewPile != 4) rewardsTop();
         soulsOnTop();
         if (inspect && focus < (int)c->hand.size()) drawInspect();
-        enemyNames();
         enemyInspectTop();
         viewerTop();
         drawCoins();
@@ -4604,7 +4706,7 @@ struct Screen {
                 static Card up; up = *k; up.upgrade();
                 const float W = 112, top = 76, lx = 200 - 24 - W, rx = 200 + 24;
                 float w1 = W * (0.9f + 0.1f * e1);
-                drawCardFace(k, lx + (W - w1) / 2, top + (W - w1) * 0.7f + 10 * (1 - e1), 0.951f, w1, a * e1);
+                CardGrow grow(W, W); drawCardFace(k, lx + (W - w1) / 2, top + (W - w1) * 0.7f + 10 * (1 - e1), 0.951f, w1, a * e1);
                 if (e2 > 0) drawCardFace(&up, lx + (rx - lx) * e2, top, 0.95f, W, a * std::min(1.0f, e2 * 1.5f), false, k);
                 // renderArrows: three arrows 64 apart, each 0.8 + (cos(arrowTimer - 0.8 i) + 1) / 8, a wave left to right
                 C2D_Image ar = img(g_sheet, spr::ui_upgrade_arrow);
@@ -4717,6 +4819,8 @@ struct Screen {
     // top screen (it sat across the gap) with the three rooms on the touch screen; the sheet fits both without scrolling,
     // with its top edge already under the bar: nothing to scroll (the game has 490 units, all of them above the sheet).
     static constexpr float kEndLift = 200;
+    // Port: a hand can pull the sheet on until its top edge is the touch screen's, so the last rooms and the boss are in reach
+    static constexpr float kMapPull = 240 + kScreenGap + 4 - kBarFoot;
     float mapSpan() const { return inEnding() ? 0 : kMapScrollSpan; }
     int mapLastRow() const { return (inEnding() ? ENDING_ROWS : MAP_HEIGHT) - 1; }
     float bossUnits() const { return inEnding() ? 772 + kEndLift : 2572; }
@@ -4800,6 +4904,7 @@ struct Screen {
     }
     bool mapReachable(int x, int y) const { return mapConnected(x, y) || mapWinged(x, y); }
     void mapReset(uint32_t seed) {
+        inkForget();
         mapCurX = 0; mapCurY = -1; mapHoverX = mapHoverY = -1; firstRoomChosen = false; mapTakenEdges.clear(); atBoss = bossHover = false; inBossChest = actDone = false; nextRoom = 0;
         for (int y = 0; y < MAP_HEIGHT; y++)
             for (int x = 0; x < MAP_WIDTH; x++) {           // the game's random oscillateTimer and angle, as hashes
@@ -4812,7 +4917,7 @@ struct Screen {
     // MapRoomNode.update, once a frame while the map is shown (no emerald key, no Winged Greaves; picking a room is the
     // map's input, step 6). scaleLerpSnap: lerp at 8/s, snapping within 0.003.
     void mapUpdate() {
-        mapPulseT += 5.0f / 60;
+        mapPulseT += 5.0f / 60; inkTick();
         const float dt = 1.0f / 60;
         tickMapFlames(dt);
         auto snap = [&](float v, float to) { if (v != to) { v += (to - v) * dt * 8; if (std::fabs(v - to) < 0.003f) v = to; } return v; };
@@ -4911,16 +5016,6 @@ struct Screen {
         auto pos = [&](int x, int y, float& px, float& py) { mapNodePos(x, y, ox, sc, px, py); };
         const float bx = 200 + ox, by = kMapY0 + sc - bossUnits() * k;          // the boss's centre
         mapEdges(a, ox, sc, pos);
-        mapNodes(a, ox, sc, pos);
-        if (mcircle.on) {                                 // MapCircleEffect: circle1 to 5 over its first 0.2 s, AVAILABLE_COLOR
-            float x, y; pos(mcircle.x, mcircle.y, x, y);
-            const float d = mcircle.dur;
-            int id = d < 1.0f ? spr::map::map_circle5 : d < 1.05f ? spr::map::map_circle4 : d < 1.1f ? spr::map::map_circle3 : d < 1.15f ? spr::map::map_circle2 : spr::map::map_circle1;
-            C2D_ImageTint t; C2D_PlainImageTint(&t, C(23, 33, 43, (u8)(255 * a)), 1);
-            const float f = mcircle.scale * 192 * kMapK / 96;
-            const C2D_Image ci = img(g_map, id); imageFilter(ci, true, true);   // drawn larger than packed: smoothed
-            C2D_DrawImageAtRotated(ci, x, y, 0.9468f, -mcircle.angle * 3.14159265f / 180, &t, f, f); imageFilter(ci, false, true);
-        }
         static const int kBoss[] = {spr::map::map_boss_guardian, spr::map::map_boss_hexaghost, spr::map::map_boss_slime,
                                     spr::map::map_boss_champ, spr::map::map_boss_automaton, spr::map::map_boss_collector,
                                     spr::map::map_boss_awakened, spr::map::map_boss_timeeater, spr::map::map_boss_donu};
@@ -4932,7 +5027,19 @@ struct Screen {
             approach(bossShade, hov ? 1.0f : 0.0f, 8.0f / 60, 0.01f);
             float s = canPick ? 1 + (std::cos(mapPulseT) + 1) / 40 + 0.06f * bossShade : 1;
             C2D_ImageTint t; C2D_PlainImageTint(&t, C(0, 0, 0, (u8)(255 * a)), 0.25f * (1 - bossShade));
-            C2D_DrawImageAtRotated(mapBoss == kHeartIcon ? img(g_sheet, spr::end_boss_heart) : img(g_map, kBoss[mapBoss]), bx, by, 0.947f, 0, &t, s, s);
+            C2D_DrawImageAtRotated(mapBoss == kHeartIcon ? img(g_sheet, spr::end_boss_heart) : img(g_map, kBoss[mapBoss]), bx, by, 0.9456f, 0, &t, s, s);
+        }
+        drawInk(a, ox, sc);                               // over the boss, under the rooms
+        mapNodes(a, ox, sc, pos);
+        drawInkMarks(a, ox, sc);
+        if (mcircle.on) {                                 // MapCircleEffect: circle1 to 5 over its first 0.2 s, AVAILABLE_COLOR
+            float x, y; pos(mcircle.x, mcircle.y, x, y);
+            const float d = mcircle.dur;
+            int id = d < 1.0f ? spr::map::map_circle5 : d < 1.05f ? spr::map::map_circle4 : d < 1.1f ? spr::map::map_circle3 : d < 1.15f ? spr::map::map_circle2 : spr::map::map_circle1;
+            C2D_ImageTint t; C2D_PlainImageTint(&t, C(23, 33, 43, (u8)(255 * a)), 1);
+            const float f = mcircle.scale * 192 * kMapK / 96;
+            const C2D_Image ci = img(g_map, id); imageFilter(ci, true, true);   // drawn larger than packed: smoothed
+            Tex3DS_SubTexture st; C2D_DrawImageAtRotated(inkArt(id, st), x, y, 0.9468f, -mcircle.angle * 3.14159265f / 180, &t, f, f); imageFilter(ci, false, true);
         }
     }
     // ---- Map travel. DungeonMapScreen.open: MAP_OPEN or MAP_OPEN_2 at 0.1; with the scrolling animation (the run's
@@ -4962,7 +5069,14 @@ struct Screen {
     }
     void applyLanguage() {
         if (nextLang < 0) return;
-        if (setLanguage(nextLang)) { g_profiles.language = lang::kAll[nextLang].code; g_profiles.save(); }
+        if (roomUi) roomUi->langWas();
+        if (setLanguage(nextLang)) {
+            g_profiles.language = lang::kAll[nextLang].code; g_profiles.save();
+            // what a run keeps: the room's own texts, the grid's line, the button's label (the rest is looked up as it is drawn)
+            procLabel = lang::moved(procLabel); rwSaved.label = lang::moved(rwSaved.label); gsel.tip = lang::moved(gsel.tip.c_str());
+            speech.clear(); savedFx.reset();
+            if (roomUi) roomUi->langNow();
+        }
         nextLang = -1;
     }
     bool toHome = false;                              // run() swaps in the home screen (the run ended)
@@ -5122,7 +5236,7 @@ struct Screen {
             if (OwnedRelic* w = ownedRelic("WingedGreaves")) { w->counter--; if (w->counter <= 0) w->counter = -2; }
         if (!isBoss(x, y)) mcircle = MapCircle{true, x, y, 1.2f, 3, mapVis[y][x].angle};   // the boss icon has none
         if (!g_opt.fast) wipe = Wipe{true, 0.1f, 1, 0, 0};
-        pickX = x; pickY = y; pickWait = 0.25f;
+        pickX = x; pickY = y; pickWait = 0.25f; ink.on = ink.touch = false; inkSave();
         music::fadeOutTempBGM();                          // nextRoomTransitionStart's company in MapRoomNode.update
         if (!firstRoomChosen) { firstRoomChosen = true; mapDismissable = true; }
     }
@@ -5223,7 +5337,7 @@ struct Screen {
     // Once a frame: the intro scroll, the tip, the picked room's wait and the move, then the transitions.
     void mapTravelTick() {
 #if defined(STS3DS_DEVFILE)
-        { static int f = 0; if (dev::view && ++f == 480) openView(dev::view); }
+        { static int f = 0; if (dev::view && ++f == 480) openView(dev::view); if (f == 480 && dev::ink) { f++; if (dev::ink == 2) viewScroll = viewVel = viewMax(); inkDemo(); } }
         { static int f = 0; if (dev::tray && ++f == 480) { openView(6); relicSel = -1; } if (f == 560) { f++; relicSel = std::min(dev::tray, trayN()) - 1; } }
         { static int f = 0; if (dev::settings && ++f == 200) { closeView(); openSettings(); st.fromMenu = dev::settings == 2; } if (f == 330 && dev::settings > 2) pressOption(dev::settings == 3 ? OPT_ABANDON : OPT_EXIT); }
 #endif
@@ -5557,6 +5671,35 @@ struct Screen {
     int aimedAt() const {                 // the monster inspected or aimed at (hb.hovered): the reticle and its name
         return enemyInspect >= (int)living().size() ? -1 : enemyInspect >= 0 ? enemyInspect : (aimCard || potAim >= 0) ? hover : -1;
     }
+    // The reticle: the unit inspected or aimed at, and those a held or raised card reaches (AbstractPlayer.renderHoverReticle)
+    bool reticled(const Creature* u) const {
+        const bool self = u == &c->player; const int at = aimedAt(); auto alive = living();
+        if (enemyInspect >= 0) return enemyInspect >= (int)alive.size() ? self : alive[enemyInspect] == u;
+        if (at >= 0 && at < (int)alive.size() && alive[at] == u) return true;
+        const int n = (int)c->hand.size(), i = dragging ? (inDrop ? touchCard : -1) : selected;
+        if (viewPile || potAim >= 0 || i < 0 || i >= n || c->player.isDead) return false;
+        const CardTarget t = c->hand[i]->def->target;
+        return self ? t == CardTarget::Self || t == CardTarget::SelfAndEnemy || t == CardTarget::All : t == CardTarget::AllEnemy || t == CardTarget::All;
+    }
+    // FlashIntentEffect: every 0.17 s for 1 s a copy of the intent grows from nothing to 5x (Interpolation.fade) and fades
+    // (alpha duration / 2), additive, over the monsters and their bars
+    void intentFlashes() {
+        for (auto& p : c->monsters) {
+            const Monster* m = p.get(); Anim& a = animOf(m);
+            if (m->isDying || (!a.intentFlashLeft && a.intentFlash.empty())) continue;
+            if (a.intentFlashLeft > 0) { if (--a.intentFlashSpawn <= 0) { a.intentFlash.push_back(0); a.intentFlashSpawn = 10; } a.intentFlashLeft--; }
+            if (a.intentFlash.empty() || a.intentSpr < 0 || m->intent == Intent::Stun) continue;
+            LinearFx lfx;
+            additive(true);
+            for (size_t i = 0; i < a.intentFlash.size();) {
+                float dur = 1 - a.intentFlash[i] / 60.0f, sc = ease::lerp(5, 0.01f, ease::fade(dur));
+                C2D_ImageTint t; C2D_PlainImageTint(&t, C(255, 255, 255, (u8)(255 * dur / 2)), 0);
+                C2D_DrawImageAtRotated(img(g_sheet, a.intentSpr), a.ix, a.iy, 0.6945f, 0, &t, sc, sc);
+                if (++a.intentFlash[i] >= 60) a.intentFlash.erase(a.intentFlash.begin() + i); else i++;
+            }
+            additive(false);
+        }
+    }
     bool enemyInspectInput(u32 down) {
         auto alive = living();
         bool on = c->outcome() == Combat::Outcome::Ongoing && !alive.empty();
@@ -5725,8 +5868,8 @@ struct Screen {
             C2D_Image bg = img(g_sheet, spr::ui_name_bg);
             float fit = std::max(1.0f, (textWidth(F_BOLD, nm) + 24) / bg.subtex->width);
             C2D_ImageTint bt; C2D_PlainImageTint(&bt, C(0, 0, 0, (u8)(255 * an.nameA / 2)), 1);
-            { LinearFx lfx; C2D_DrawImageAtRotated(bg, ncx, ncy, 0.72f, 0, &bt, fit * open / 2, 1); }
-            drawTextInkCentred(F_BOLD, nm, ncx, ncy, 0.721f, col);
+            { LinearFx lfx; C2D_DrawImageAtRotated(bg, ncx, ncy, 0.692f, 0, &bt, fit * open / 2, 1); }
+            drawTextInkCentred(F_BOLD, nm, ncx, ncy, 0.6922f, col);
         }
     }
     // The inspected enemy's tips (renderTip: the intent's while it shows, then one a power) beside it on the top
@@ -5833,7 +5976,7 @@ struct Screen {
         auto icon = [&](int spr, float x) { draw(g_sheet, spr, x, yc - kIcon / 2, 0.31f + barZ); };
         auto num = [&](const char* t, float x, u32 col) {   // topPanelInfoFont: DARK_GRAY border, shadow 2 px at 0.33
             setOutlineColor(C(64, 64, 64)); ui::setShadow(1, 0.33f);
-            drawText(F_BOLD, t, x, std::floor(yc - inkMid(F_BOLD) + 0.5f), z, col);
+            drawText(F_BOLD, t, x, yc - inkMid(F_BOLD), z, col);
             setOutlineColor(0); ui::setShadow(0, 0); };
         // updateGold: steps of 10 / 3 / 1 a frame toward the real amount
         if (displayGold < 0) displayGold = c->player.gold;
@@ -5896,12 +6039,13 @@ struct Screen {
             draw(g_ghost, spr::ghost::timer, tx - kIcon - 2, yc - kIcon / 2, 0.31f + barZ);
             num(timeS, tx, kGold);
         } else if (turn) {
-            ui::setShadow(1, 0.25f); drawText(F_SMALL, turnS, 400 - kMargin, std::floor(yc - inkMid(F_SMALL) + 0.5f), z, C(191, 191, 191), 2, false); ui::setShadow(0, 0); }
+            ui::setShadow(1, 0.25f); drawText(F_SMALL, turnS, 400 - kMargin, yc - inkMid(F_SMALL), z, C(191, 191, 191), 2, false); ui::setShadow(0, 0); }
         // TopPanel.render (displayVersion): the seed, right-aligned at the bar's lower edge in QUARTER_TRANSPARENT_WHITE;
         // the 3DS's bar has no room under its numbers, so it sits just below the bar, over the room
         if (run.active) {
             const std::string sd = sts::seedToString((int64_t)run.seed);
-            drawText(F_TINY, sd.c_str(), 400 - kMargin, 24, z, C(255, 255, 255, 64), 2, false);
+            const float rowEnd = kRowX + ((int)run.relics.size() - 1) * rowStep() + 12;   // a long relic row takes its place
+            if (rowEnd < 400 - kMargin - textWidth(F_TINY, sd.c_str())) drawText(F_TINY, sd.c_str(), 400 - kMargin, 24, z, C(255, 255, 255, 64), 2, false);
         }
     }
     bool victoryHealed = false;
@@ -8909,15 +9053,15 @@ struct Screen {
         auto v = pileFor(viewPile);                       // the cards, four to a row at the hand's size, scrolling
         if (v.empty()) drawText(F_BOLD, tr("Empty"), 160, 100, 0.96f, C(170, 170, 170), 1);
         for (size_t i = 0; i < v.size(); i++) {
-            float x = 4 + (i % 4) * 80.0f, y = gridY0() + (i / 4) * 108.0f - viewScroll + (i < viewRise.size() ? std::floor(viewRise[i]) : 0);
+            float x = gridX0() + (i % 4) * 80.0f, y = gridY0() + (i / 4) * 108.0f - viewScroll + (i < viewRise.size() ? std::floor(viewRise[i]) : 0);
             if (y > 240 || y + 105 < 0) continue;
             bool chosen = viewPile == 5 && std::find(gsel.picked.begin(), gsel.picked.end(), gsel.offer[i]) != gsel.picked.end();
             // GridCardSelectScreen: a picked card glows until its confirmation is up; HandCardSelectScreen's leaves the hand
             // for the top screen (faded here). The one under the buttons' focus is a size up, as a hovered card is.
             const bool foc = buttonsMode && (int)i == viewSel, left = chosen && gsel.fromHand;
-            const float w = foc ? 84 : 72, gx = x - (w - 72) / 2, gy = y - (w - 72) * 0.7f, z = 0.935f + (i % 4) * 0.004f + (foc ? 0.004f : 0);
+            const float w = 72 + 12 * (i < viewGrow.size() ? viewGrow[i] : foc), gx = x - (w - 72) / 2, gy = y - (w - 72) * 0.7f, z = 0.935f + (i % 4) * 0.004f + (foc ? 0.004f : 0);
             if (chosen && !left && !(gsel.confirmUp && gsel.need == 1)) pickedGlow(v[i], gx + w / 2, gy + w * 0.7f, w, z - 0.001f, a);
-            drawCardFace(v[i], gx, gy, z, w, left ? a * 0.35f : a, viewPile == 5 && gsel.confirmUp && !chosen && !gsel.fromHand);
+            CardGrow grow(72, 84); drawCardFace(v[i], gx, gy, z, w, left ? a * 0.35f : a, viewPile == 5 && gsel.confirmUp && !chosen && !gsel.fromHand);
         }
         if (viewPile != 5) { returnButton(0.955f); return; }
         if (gsel.confirmUp || gsel.canCancel) returnButton(0.955f, spr::kGridSelectText[1]);
@@ -8933,34 +9077,37 @@ struct Screen {
         const float s = 240.0f / 1080, lx = 400 - 250 * s, ly = 240 - 600 * s;
         C2D_ImageTint lt; C2D_AlphaImageTint(&lt, a);
         C2D_Image lg = img(g_map, spr::map::map_legend);
-        C2D_DrawImageAt(lg, lx - lg.subtex->width / 2.0f, ly - lg.subtex->height / 2.0f, 0.955f, &lt, 1, 1);
+        C2D_DrawImageAt(lg, lx - lg.subtex->width / 2.0f, ly + 5 - lg.subtex->height / 2.0f, 0.955f, &lt, 1, 1);
         const u32 ink = C(23, 33, 43, (u8)(255 * a));
-        drawTextInkCentred(F_BOLD, spr::kLegendText[6], lx, 240 - 780 * s + 2, 0.957f, ink, 1, false);
-        if (buttonsMode && legendSel < 0) {                    // port: Y opens the legend (out of the stylus's reach)
+        const C2D_Image yb = img(g_sheet, spr::btn_y); const float tw = textWidth(F_BOLD, spr::kLegendText[6]), bw = yb.subtex->width + 3.0f, ty = 240 - 780 * s + 1.5f;
+        const bool badge = buttonsMode && legendSel < 0;       // port: Y opens the legend (out of the stylus's reach); it and the title are centred as one
+        const float tx = badge ? lx + std::min(bw / 2, std::max(0.0f, 36 - tw / 2)) : lx;
+        drawTextInkCentred(F_BOLD, spr::kLegendText[6], tx, ty, 0.957f, ink, 1, false);
+        if (badge) {
             C2D_ImageTint yt; C2D_AlphaImageTint(&yt, a * 0.9f);
-            C2D_Image yb = img(g_sheet, spr::btn_y);
-            C2D_DrawImageAt(yb, lx - textWidth(F_BOLD, spr::kLegendText[6]) / 2 - yb.subtex->width - 2, 240 - 780 * s + 2 - yb.subtex->height / 2.0f, 0.957f, &yt, 1, 1);
+            C2D_DrawImageAt(yb, std::floor(tx - tw / 2 - bw), std::floor(ty - yb.subtex->height / 2.0f + 0.5f), 0.957f, &yt, 1, 1);
         }
         // Readability over the game's spacing: each icon packed from its own art at 13 px and drawn 1:1 on a whole
-        // pixel, the rows 14 px apart from y 82 (the game's 58 is 13 px, where the icons ran together). The block is
-        // centred on the paper (measured in Azahar: paper x 306..383, y 58 under the top curl to 160 at the roll):
+        // pixel, the rows 15 px apart from y 85 (the game's 58 is 13 px, where the icons ran together), on paper 10 px longer. The block is
+        // centred on the paper (measured in Azahar: paper x 306..383, y 58 under the top curl to 170 at the roll):
         // icons 4 px left of the game's line, so the longest label ("Unknown") clears the right edge as far as the
         // icons clear the left, and the title 2 px lower, off the top curl.
         static const int kIc[] = {spr::map::map_event_leg, spr::map::map_shop_leg, spr::map::map_chest_leg, spr::map::map_rest_leg, spr::map::map_monster_leg, spr::map::map_elite_leg};
         const float ix = std::floor(lx - 95 * s) - 4;
         for (int i = 0; i < 6; i++) {
-            float yc = 82.0f + 14 * i;
+            float yc = 85.0f + 15 * i;
             C2D_Image ic = img(g_map, kIc[i]);
             C2D_ImageTint it; C2D_PlainImageTint(&it, ink, 1);        // LegendItem: the icon in the legend's colour too
             if (i == legendHover)                                      // hovered: scale / 1.2 instead of / 1.65
                 C2D_DrawImageAtRotated(ic, ix, yc, 0.957f, 0, &it, 1.2f, 1.2f);   // port: 1.2, the rows are 14 px
             else C2D_DrawImageAt(ic, ix - std::floor(ic.subtex->width / 2.0f), yc - std::floor(ic.subtex->height / 2.0f), 0.957f, &it, 1, 1);
-            drawText(F_SMALL, spr::kLegendText[i], ix + 10, std::floor(yc - inkMid(F_SMALL, 'n') + 0.5f), 0.957f, ink, 0, false);
+            ui::Fit fit(F_SMALL, spr::kLegendText[i], 51, 0.6f);           // a long name stays on the paper
+            drawText(F_SMALL, spr::kLegendText[i], ix + 10, yc - inkMid(F_SMALL, 'n'), 0.957f, ink, 0, false);
         }
         if (legendHover >= 0 && a > 0.8f) {                            // TipHelper.renderGenericTip beside the legend
             auto body = layoutRich(spr::kLegendTip[legendHover][1], F_BODY, 130, kTipText);
             const float lh = ui::lineHeight(F_BODY), h = 9 + 15 + body.size() * lh + 7;
-            const float tx = 300 - 150 - 4, ty = std::min(240 - h - 4, 82.0f + 14 * legendHover - 12);
+            const float tx = 300 - 150 - 4, ty = std::min(240 - h - 4, 85.0f + 15 * legendHover - 12);
             draw(g_sheet, spr::ui_tips_top, tx, ty, 0.958f);
             C2D_DrawImageAt(img(g_sheet, spr::ui_tips_mid), tx, ty + 15, 0.958f, nullptr, 1, (h - 30) / 15.0f);
             draw(g_sheet, spr::ui_tips_bot, tx, ty + h - 15, 0.958f);
@@ -8990,6 +9137,7 @@ struct Screen {
         float a = std::min(1.0f, viewT * 4);
         C2D_DrawRectSolid(0, 0, 0.93f, 320, 240, C(0, 0, 0, (u8)(215 * a)));   // the room dimmed where the sheet ends
         drawMap(a, -40, -(240 + kScreenGap));
+        drawInkTools(a);
         if (mapDismissable) returnButton(0.957f);
         else if (scrollWait <= 0 && tipFader > 0) {      // renderDeckViewTip: TEXT[0], 80 up from the bottom, GOLD oscillating
             float ta = (0.33f + (std::cos(tipTimer) + 1) / 3) * tipFader * a;
@@ -9043,7 +9191,7 @@ struct Screen {
         const C2D_Image im = img(g_sheet, spr::btn_select);
         C2D_DrawImageAt(im, x + 16 - im.subtex->width / 2.0f, yc - 7, z, &t, 1, 1);
         if (keymap::phys[keymap::N - 1] != keymap::N - 1) return 32;   // End Turn moved to another button: its own glyph
-        drawText(F_TINY, "SELECT", x + 16, std::floor(yc - inkMid(F_TINY, 'S') + 0.5f), z + 0.001f, C(255, 255, 255, (u8)(255 * promptA)), 1, false);
+        drawText(F_TINY, "SELECT", x + 16, yc - inkMid(F_TINY, 'S'), z + 0.001f, C(255, 255, 255, (u8)(255 * promptA)), 1, false);
         return 32;
     }
     struct Prompt { int a, b; const char* label; };   // icon sprites (-1 none, -2 the SELECT pill, -3 START's), label
@@ -9069,7 +9217,7 @@ struct Screen {
             }
             bool back = p.a == spr::btn_b; const float lx = std::max(ix + 1, cx + 17);
             ui::Fit fit(F_SMALL, p.label, cx + 70 - lx);
-            drawText(F_SMALL, p.label, lx, std::floor(cy - inkMid(F_SMALL, 'a') + 0.5f), z + 0.002f,
+            drawText(F_SMALL, p.label, lx, cy - inkMid(F_SMALL, 'a'), z + 0.002f,
                      ((back ? C(170, 170, 170) : kCream) & 0x00FFFFFF) | ((u32)a << 24), 0, false);
             i++;
         }
@@ -9134,8 +9282,8 @@ struct Screen {
                 float w = 28 + textWidth(F_BOLD, tr("View Upgrade")), x = std::floor(160 - w / 2);
                 draw(g_sheet, spr::ui_checkbox, x, 74, 0.42f);
                 if (viewUpgrade) draw(g_sheet, spr::ui_tick, x + 1, 73, 0.43f);
-                drawText(F_BOLD, tr("View Upgrade"), x + 28, std::floor(86 - inkMid(F_BOLD) + 0.5f), 0.42f, viewUpgrade ? C(135, 206, 235) : kGold);
-            } else drawText(F_BODY, k->upgraded ? tr("Upgraded") : tr("Can't be upgraded"), 160, std::floor(86 - inkMid(F_BODY) + 0.5f), 0.42f, C(170, 170, 170), 1, false);
+                drawText(F_BOLD, tr("View Upgrade"), x + 28, 86 - inkMid(F_BOLD), 0.42f, viewUpgrade ? C(135, 206, 235) : kGold);
+            } else drawText(F_BODY, k->upgraded ? tr("Upgraded") : tr("Can't be upgraded"), 160, 86 - inkMid(F_BODY), 0.42f, C(170, 170, 170), 1, false);
         }
         bool ended = c->turnHasEnded || c->outcome() != Combat::Outcome::Ongoing || !ready() || c->player.isEscaping;   // disable(): Smoke Bomb
         bool enemy = enemyPhase && c->outcome() == Combat::Outcome::Ongoing;
@@ -9218,7 +9366,7 @@ struct Screen {
             if (std::fabs(a) >= 0.002f && cell >= 0) {
                 C2D_Image ci{&cacheTex, &cellSub[cell]};
                 C2D_DrawImageAtRotated(ci, cx, cy, z, a, nullptr, w / 72, w / 72);
-            } else drawCardFace(card, cx - w / 2, cy - h / 2, z, w, 1, !card->hasEnoughEnergy(*c));   // unaffordable: red cost
+            } else { CardGrow grow(72, kHoverW); drawCardFace(card, cx - w / 2, cy - h / 2, z, w, 1, !card->hasEnoughEnergy(*c)); }   // unaffordable: red cost
             if (hp) drawCardFlash(*hp, cx, cy, w, a, z + 0.009f);
             if (held) card->applyPowers(*c);
         };
@@ -9371,14 +9519,17 @@ struct Screen {
             float a, sc = p.scale;
             if (&p >= drawGlow.data() && &p < drawGlow.data() + drawGlow.size()) a = p.life / p.dur;
             else { a = p.life < 0.25f ? p.life * 4 : 1; if (p.life < 0.1f) sc *= p.life / p.dur * 2 + 0.5f; }
-            if (p.add) additive(true); else soft(true);
             C2D_ImageTint t; C2D_PlainImageTint(&t, (p.col & 0x00FFFFFF) | ((u32)(255 * std::max(0.0f, std::min(1.0f, a))) << 24), 1);
             C2D_DrawImageAtRotated(img(g_sheet, p.spr), cx + p.x * k, cy - p.y * k, z, -p.rot * 3.14159265f / 180, &t, sc * k, sc * k);
-            if (p.add) additive(false); else soft(false);
         };
         const float o = 50 * panelHide;                         // with the piles as they slide out
-        if (!front) for (auto& p : drawGlow) put(p, kDrawCX - o, kDrawCY + o, 0.399f);
-        for (auto& p : discGlow) if (p.above == front) put(p, kDiscCX + o, kDiscCY + o, front ? 0.4005f : 0.399f);
+        // The plain ones, then the lit ones: a change of blending for each was two thirds of the frame's
+        for (const bool add : {false, true}) {
+            if (add) additive(true); else soft(true);
+            if (!front) for (auto& p : drawGlow) if (p.add == add) put(p, kDrawCX - o, kDrawCY + o, 0.399f);
+            for (auto& p : discGlow) if (p.above == front && p.add == add) put(p, kDiscCX + o, kDiscCY + o, front ? 0.4005f : 0.399f);
+            if (add) additive(false); else soft(false);
+        }
     }
     // The card a Soul carries turns with it (rotation + 90): upright and large it is the full face, once it is turning
     // and small (its text is gone below 60 px anyway) the frame sprite, rotated about its middle.
@@ -9931,8 +10082,18 @@ struct Screen {
     // labels, at fonts that read on the 3DS, fit on one line; the icon and text keep the game's offsets from the left.
     static constexpr float kPlateSX = 160.0f / 139, kPlateL = 160 - 80, kItemK = 0.3f, kSheetY = 24, kProcShow = 280, kProcHide = 280 + 500 * kItemK, kProcY = 170;
     static constexpr float kCrY = 134, kCrStep = 340 * 72.0f / 225, kSkipY = 214;   // 3 cards (IMG_WIDTH + PAD_X) apart at 0.75
+    // A reward card's place: a fourth (Question Card) brings them closer (and they grow less, to leave the next one's cost clear); all stay on the screen
+    float crX(int k, float s) const {
+        const int n = (int)cr.size(); const float step = n > 3 ? std::min(kCrStep, (320 - 8 - 72.0f) / (n - 1)) : kCrStep, half = 48 * s + 3;
+        return std::clamp(160 + (k - (n - 1) / 2.0f) * step, half, 320 - half);
+    }
     float sheetCY() const { return kSheetY + img(g_sheet, spr::rw_sheet).subtex->height / 2.0f; }
-    float itemY(int i) const { return sheetCY() - (170 - 100 * i) * kItemK; }   // move(H/2 + 124 - 100i): sheet centre + 170 - 100i
+    // move(H/2 + 124 - 100i): sheet centre + 170 - 100i. Port: from six on they start higher and closer (the original's list
+    // scrolls), so that the last one stays on the sheet
+    float itemY(int i) const {
+        const int n = (int)rw.size(); const float top = sheetCY() - 170 * kItemK;
+        return n > 5 ? top - 16 + i * std::min(100 * kItemK, 146.0f / (n - 1)) : top + 100 * kItemK * i;
+    }
     bool itemHovered(int i) const { return buttonsMode ? i == rwFocus : i == rwPress; }
     bool procHovered() const { return buttonsMode ? rwFocus == (int)rw.size() : procPress; }
     static bool onProceed(float x, int px, int py) { return std::fabs(px - x) < 140 * kItemK && std::fabs(py - kProcY) < 78 * kItemK; }
@@ -10282,11 +10443,11 @@ struct Screen {
             for (int k = 0; k < (int)cr.size(); k++) {
                 CrCard& cc = cr[k];
                 bool hv = buttonsMode ? k == crFocus : k == crTouch;
-                if (hv && !cc.hovered) { cc.s = cc.ts = 1.0f; } else if (!hv && cc.hovered) cc.ts = 0.75f;   // hover() / unhover()
+                if (hv && !cc.hovered) cc.ts = cr.size() > 3 ? 0.86f : 1.0f; else if (!hv && cc.hovered) cc.ts = 0.75f;   // hover() / unhover(); port: up in a few frames, where hover() jumps
                 cc.hovered = hv;
-                float tx = 160 + (k - (cr.size() - 1) / 2.0f) * kCrStep;
+                float tx = crX(k, cc.s);
                 cc.x = std::fabs(cc.x - tx) < 0.2f ? tx : ease::lerp(cc.x, tx, dt * 6);        // cardLerpSnap
-                cc.s = std::fabs(cc.s - cc.ts) < 0.003f ? cc.ts : ease::lerp(cc.s, cc.ts, dt * 7.5f);   // cardScaleLerpSnap
+                cc.s = std::fabs(cc.s - cc.ts) < 0.003f ? cc.ts : ease::lerp(cc.s, cc.ts, std::min(1.0f, dt * (hv ? 20 : 7.5f)));   // cardScaleLerpSnap
             }
             skipA = std::fabs(skipA - 1) < 0.01f ? 1 : ease::lerp(skipA, 1, dt * 12);            // fadeLerpSnap
         }
@@ -10381,7 +10542,7 @@ struct Screen {
         for (int k = 0; k < nh; k++) { const H& h = hs[k];
             if (h.icon == -2) x += selectPill(x, yc, 0.92f) + 2;
             else { C2D_ImageTint t; C2D_AlphaImageTint(&t, a); C2D_DrawImageAt(img(g_sheet, h.icon), x, yc - 7, 0.92f, &t, 1, 1); x += 18; }
-            drawText(F_SMALL, h.label, x, std::floor(yc - inkMid(F_SMALL, 'a') + 0.5f), 0.92f, col, 0, false);
+            drawText(F_SMALL, h.label, x, yc - inkMid(F_SMALL, 'a'), 0.92f, col, 0, false);
             x += textWidth(F_SMALL, h.label) + 16;
         }
         promptA = keep;
@@ -10429,7 +10590,7 @@ struct Screen {
             C2D_DrawImageAt(im, std::floor(200 - im.subtex->width * s / 2), std::floor(iy - 24), 0.91f, &t, s, s);
         }
         ui::Font nf = textWidth(F_BIG, name) <= 340 ? F_BIG : F_BOLD;
-        drawText(nf, name, 200, std::floor(kRwNameY + rise - inkMid(nf, 'H') + 0.5f), 0.92f, withAlpha(nameCol, a), 1);
+        drawText(nf, name, 200, kRwNameY + rise - inkMid(nf, 'H'), 0.92f, withAlpha(nameCol, a), 1);
     }
     // One quiet line under the name, centred and wrapped in 300 px, in the tip fonts' cream with their colour marks.
     void rewardLine(const char* d, float a, float rise, const char* warn = nullptr, float y0 = kRwLineY) {
@@ -10541,9 +10702,9 @@ struct Screen {
         const spr::RelicText* rt = relicText(r);
         const char* nm = rt ? rt->name : r->id;
         ui::Font nf = textWidth(F_BIG, nm) <= 340 ? F_BIG : F_BOLD;
-        drawText(nf, nm, 200, std::floor(148 + rise - inkMid(nf, 'H') + 0.5f), 0.92f, withAlpha(kGold, a), 1);
+        drawText(nf, nm, 200, 148 + rise - inkMid(nf, 'H'), 0.92f, withAlpha(kGold, a), 1);
         if (!link.empty()) { auto ll = layoutRich(link.c_str(), F_SMALL, 380, kTipText); drawRuns(ll, F_SMALL, 200, std::floor(166 + rise - inkMid(F_SMALL, 'H') + 0.5f), ui::lineHeight(F_SMALL), 0.92f, a * 0.9f, 1, false); }
-        else drawText(F_SMALL, relicTierName(r->tier).c_str(), 200, std::floor(166 + rise - inkMid(F_SMALL, 'H') + 0.5f), 0.92f, withAlpha(C(191, 184, 165), a * 0.9f), 1);
+        else drawText(F_SMALL, relicTierName(r->tier).c_str(), 200, 166 + rise - inkMid(F_SMALL, 'H'), 0.92f, withAlpha(C(191, 184, 165), a * 0.9f), 1);
         if (!rt) return;
         std::string desc = relicDescription(r, rt->desc, rt->descCount, ".");
         std::vector<TextLine> tl; ui::Font f; float lh, y = 182 + rise;
@@ -10571,7 +10732,7 @@ struct Screen {
                 } else {
                     const char* lb = proceedLabel();
                     ui::Font nf = textWidth(F_BIG, lb) <= 340 ? F_BIG : F_BOLD;
-                    drawText(nf, lb, 200, std::floor(kProcNameY + rise - inkMid(nf, 'H') + 0.5f), 0.92f, withAlpha(kCream, ha), 1);
+                    drawText(nf, lb, 200, kProcNameY + rise - inkMid(nf, 'H'), 0.92f, withAlpha(kCream, ha), 1);
                     proceedEffect(ha, rise);
                     proceedRoad(a, e);
                 }
@@ -10585,7 +10746,7 @@ struct Screen {
         // TopPanel stays above the black screen on the list (the card reward's full-size card reaches over it)
         // (a view open over the list draws the bar itself, under the relic popup: viewerTop)
         if (rwMode == RW_LIST && !viewPile) {
-            barZ = 0.66f; drawTopPanel(); barZ = 0;
+            barZ = 0.645f; drawTopPanel(); barZ = 0;          // a long row's last relics still under the ribbon
             drawBannerDyn(0.995f);   // port: the ribbon over the relic row (the game draws the top panel last, over it)
         }
     }
@@ -10668,10 +10829,10 @@ struct Screen {
             if (draftLeft == 0) takeButton(skipX(), spr::kCardRewardText[0], skipPress, spr::btn_b);
             else { char b[16]; std::snprintf(b, sizeof b, "%d / 15", 16 - draftLeft); drawTextInkCentred(F_BOLD, b, 160, kSkipY, 0.502f, C(255, 246, 226, (u8)(255 * skipA))); }   // port: how far along
             if (bowl) takeButton(bowlX(), spr::kCardRewardText[2], bowlPress, spr::btn_y);
-            int order[3] = {0, 1, 2}; int n = std::min(3, (int)cr.size());
+            const int n = (int)cr.size(); std::vector<int> order(n); for (int k = 0; k < n; k++) order[k] = k;
             for (int k = 0; k < n; k++) if (cr[k].hovered) std::swap(order[k], order[n - 1]);   // the hovered card on top
             for (int q = 0; q < n; q++) { const CrCard& cc = cr[order[q]]; float w = 96 * cc.s, h = w * 101 / 72;
-                drawCardFace(cc.c, cc.x - w / 2, cc.y - h / 2, 0.52f + q * 0.01f, w); }
+                CardGrow grow(72, n > 3 ? 96 * 0.86f : 96); drawCardFace(cc.c, cc.x - w / 2, cc.y - h / 2, 0.52f + q * 0.01f, w); }
             if (buttonsMode && crFocus < n) { const CrCard& cc = cr[crFocus]; float w = 96 * cc.s, h = w * 101 / 72;
                 reticleBox(cc.x, cc.y, w / 2 + 4, h / 2 + 4, 1, 0.56f); }
         }
@@ -10708,7 +10869,7 @@ struct Screen {
         float lh = p.n == 1 ? 0 : std::floor(inkBottom(p.f, 'H') + 2.5f);       // cap height plus a 2 px gap
         if (p.n == 2) mid += 5 * kItemK;                                          // two lines: on the plate's middle
         for (int i = 0; i < p.n; i++)
-            drawText(p.f, p.l[i], x, std::floor(mid - lh / 2 + i * lh - inkMid(p.f, 'H') + 0.5f), 0.52f, col);
+            drawText(p.f, p.l[i], x, mid - lh / 2 + i * lh - inkMid(p.f, 'H'), 0.52f, col);
     }
     static ui::Font proceedFont(const char* lb) { return textWidth(F_BOLD, lb) <= kProcLabelW ? F_BOLD : F_SMALL; }
     void proceedButton(float z) {
@@ -10995,6 +11156,7 @@ struct Screen {
         selT = viewPile && viewSel >= 0 ? std::min(1.0f, selT + 1.0f / 60 / 0.25f) : 0;
         if (viewPile == 5 && gsel.confirmUp) { confT += 1.0f / 60; arrowT += 2.0f / 60; }
         if (viewPile == 5 && gsel.autoClose > 0 && --gsel.autoClose == 0) { gsel.confirmUp = true; gridConfirm(); }
+        growTo(viewGrow, buttonsMode ? viewSel : -1);
         for (float& r : viewRise) r = r < 0.32f ? 0 : ease::lerp(r, 0, 6.0f / 60);   // cardLerpSnap: 6/s, snapping at 1 px
         if (viewPile == 6) {
             if (relicSel != popShown) {
@@ -11098,6 +11260,7 @@ struct Screen {
 #include "ui/unlock.inl"
 #include "ui/runsave.inl"
 #include "ui/settings.inl"
+#include "ui/mapink.inl"
 #include "ui/cardfx.inl"
 #include "ui/smallfx.inl"
 };
@@ -11190,7 +11353,7 @@ void splash(C3D_RenderTarget* top, C3D_RenderTarget* bot) {
         else if (ph == Wait) { if (t < 0) { ph = Out; t = 1; } }
         else { bgA = std::min(bgA, ease::fade(u)); a = std::min(a, ease::fade(u)); if (t < 0) break; }
         sfx::update();
-        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW); ui::textFrame();
         const u32 bg = C((u8)(7 * f * bgA), (u8)(66 * f * bgA), (u8)(84 * f * bgA));
         C2D_TargetClear(top, bg); C2D_SceneBegin(top); cutClear();
         C2D_Image im = img(g_title, spr::title::splash);
@@ -11285,7 +11448,7 @@ int run() {
             const float lit1 = 1 - ease::fade(homeOut / (float)kHomeOut);
             const u32 k = C(0, 0, 0, (u8)std::ceil(255 * (homeOut >= kHomeOut || lit0 <= 0 ? 1.0f : 1 - lit1 / lit0)));
             sfx::update(); music::update(1.0f / 60);
-            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+            C3D_FrameBegin(C3D_FRAME_SYNCDRAW); ui::textFrame();
             for (C3D_RenderTarget* t : {top, stereo::on ? stereo::right : nullptr, bot}) {
                 if (!t) continue;
                 C3D_RenderTargetClear(t, C3D_CLEAR_DEPTH, 0, 0); C2D_SceneBegin(t); cutClear(); additive(false);
@@ -11317,7 +11480,7 @@ int run() {
                 s->fadeA = 1; s->fadeDir = -1; s->fadeTimer = Screen::fadeTime();
                 continue;
             }
-            C3D_FrameBegin(C3D_FRAME_SYNCDRAW); gfx::spineBeginFrame();
+            C3D_FrameBegin(C3D_FRAME_SYNCDRAW); ui::textFrame(); gfx::spineBeginFrame();
             s->applyLanguage();
             flushCardArt();                                   // the Compendium's evicted card faces (the GPU is done with them)
             static double hcpu = 0; (void)hcpu;
@@ -11353,7 +11516,8 @@ int run() {
 #if defined(STS3DS_DEV) && defined(STS3DS_TEXTAUDIT)
         s->runAudits();
 #endif
-        C3D_FrameBegin(C3D_FRAME_SYNCDRAW); u64 frameStart = svcGetSystemTick(); gfx::spineBeginFrame();
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW); ui::textFrame(); u64 frameStart = svcGetSystemTick(); gfx::spineBeginFrame();
+        s->applyLanguage();
         s->renderHandCache();
         const u64 tHand = svcGetSystemTick();
         C2D_TargetClear(top, C(0, 0, 0)); C2D_SceneBegin(top); cutClear();
@@ -11425,6 +11589,6 @@ int run() {
     gfx::spineFini();
     ui::fontsFree();
     for (C2D_SpriteSheet sh : {g_sheet, g_scene, g_map, g_relics, g_relicsL, g_camp, g_ghost, g_treasure, g_shop, g_event, g_title, g_clouds, g_ftue, g_eventBg, g_powers, g_powbig, g_potions, g_options, g_city, g_beyond}) if (sh) C2D_SpriteSheetFree(sh);
-    music::exit(); sfx::exit(); C2D_Fini(); C3D_Fini(); romfsExit(); gfxExit(); return 0;
+    artq::stop(); music::exit(); sfx::exit(); C2D_Fini(); C3D_Fini(); romfsExit(); gfxExit(); return 0;
 }
 } // namespace proto

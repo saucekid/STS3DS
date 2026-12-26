@@ -525,8 +525,13 @@ std::vector<HookEntry>& hookTable() { static std::vector<HookEntry> t; return t;
 }
 void registerCardHooks(const char* id, CardHooks h) { hookTable().push_back({id, h}); }
 const CardHooks* findCardHooks(const char* id) {
-    for (auto& e : hookTable()) if (std::strcmp(e.id, id) == 0) return &e.h;
-    return nullptr;
+    // Asked for every card every frame, always with a CardDef's own id: remembered by its address
+    static struct { const char* id = nullptr; const CardHooks* h = nullptr; size_t n = 0; } seen[256];
+    auto& s = seen[((uintptr_t)id >> 2) % 256];
+    if (s.id == id && s.n == hookTable().size()) return s.h;
+    s.id = id; s.n = hookTable().size(); s.h = nullptr;
+    for (auto& e : hookTable()) if (std::strcmp(e.id, id) == 0) { s.h = &e.h; break; }
+    return s.h;
 }
 
 // AbstractCard.updateCost

@@ -4,7 +4,8 @@
 #include <algorithm>
 
 namespace pace {
-bool dry = false, old = false;
+bool dry = false, old = false, stale = false;
+void (*stateNow)() = nullptr;
 #if defined(STS3DS_DEV)
 double ms[3] = {}; int n[2] = {};                // dev: the time in drawn steps, in the others, and waiting; how many of each
 #endif
@@ -32,7 +33,9 @@ void drawn() {                                   // a drawn frame is out: how lo
     if (g_since < 100000) g_since++;
     g_work += ((now - g_start - g_wait) / kVbl - g_work) * 0.1;
     if (rate == 1) {
-        g_late = n > 1 ? g_late + 8 : std::max(0, g_late - 1);
+        // Late now and then in frames it has time for (a file, a sound): the undrawn step makes up for it, 60 stays
+        const bool busy = g_work > 0.8 || C3D_GetDrawingTime() > 14;
+        g_late = n > 1 ? g_late + (busy ? 8 : 2) : std::max(0, g_late - 1);
         if (g_late < 24) { if (g_since > 600) g_hold = 120; return; }
         if (g_since < 300) g_hold = std::min(g_hold * 2, 1800);   // 60 did not last: longer before the next try
         setRate(2);
@@ -61,14 +64,15 @@ void step() {
     extern "C" void __wrap_##name params { if (!pace::dry) __real_##name args; }
 #define WRAPB(name, params, args) \
     extern "C" bool __real_##name params; \
-    extern "C" bool __wrap_##name params { return pace::dry ? true : __real_##name args; }
+    extern "C" bool __wrap_##name params { if (pace::dry) return true; if (pace::stale) pace::stateNow(); return __real_##name args; }
 
 WRAPB(C2D_DrawImage, (C2D_Image a, const C2D_DrawParams* b, const C2D_ImageTint* c), (a, b, c))
 WRAPB(C2D_DrawTriangle, (float a, float b, u32 c, float d, float e, u32 f, float g, float h, u32 i, float j), (a, b, c, d, e, f, g, h, i, j))
 WRAPB(C2D_DrawRectangle, (float a, float b, float c, float d, float e, u32 f, u32 g, u32 h, u32 i), (a, b, c, d, e, f, g, h, i))
 WRAPB(C2D_DrawEllipse, (float a, float b, float c, float d, float e, u32 f, u32 g, u32 h, u32 i), (a, b, c, d, e, f, g, h, i))
 WRAPB(C3D_FrameDrawOn, (C3D_RenderTarget* a), (a))
-WRAP(C2D_Flush, (void), ())
+extern "C" void __real_C2D_Flush(void);
+extern "C" void __wrap_C2D_Flush(void) { if (pace::dry) return; if (pace::stale) pace::stateNow(); __real_C2D_Flush(); }
 WRAP(C2D_Prepare, (void), ())
 WRAP(C2D_TargetClear, (C3D_RenderTarget* a, u32 b), (a, b))
 WRAP(C2D_SceneSize, (u32 a, u32 b, bool c), (a, b, c))

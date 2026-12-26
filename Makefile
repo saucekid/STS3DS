@@ -68,7 +68,7 @@ BANNERTOOL	?=	/c/Users/$(notdir $(HOME))/AppData/Local/Programs/bannertool/banne
 RSF		:=	meta/sts3ds.rsf
 
 ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CFLAGS	:=	-g -Wall -O2 -mword-relocations -ffunction-sections -fdata-sections $(ARCH)
+CFLAGS	:=	-g -Wall -O2 -fno-math-errno -ffinite-math-only -mword-relocations -ffunction-sections -fdata-sections $(ARCH)
 CFLAGS	+=	$(INCLUDE) -D__3DS__ $(if $(filter 1,$(dev)),-DSTS3DS_DEV=1,)
 # dev only: `make first_fight=N` starts the combat screen at encounter N (emulator screenshots need no key input)
 CFLAGS	+=	$(if $(and $(filter 1,$(dev)),$(first_fight)),-DSTS3DS_FIRST_FIGHT=$(first_fight),)
