@@ -21,7 +21,7 @@ All four characters, all four acts, Ascension, Daily Climb, Custom and Endless r
 
 ## Install
 
-1. Build `sts3ds.cia` (below).
+1. Make `sts3ds.cia` with the [builder](#builder), or [from source](#build-from-source).
 2. Put it on the SD card.
 3. Install with FBI or <a href="https://github.com/ankushKun/3dsDL">3dsdl</a>. Runs best on the New 3DS, New 3DS XL and New 2DS XL. The older 3DS, 3DS XL and 2DS are supported but not yet tried on a real one: there the game keeps its speed but draws at 30 frames a second when it is busy, and some art is more compressed.
 
@@ -38,11 +38,28 @@ All four characters, all four acts, Ascension, Daily Climb, Custom and Endless r
 
 Remap the buttons in Settings → Input Settings.
 
-## Build
+## Builder
 
-**The easy way:** `STS3DS-Builder.exe` (Windows). Open it, check that it found your Slay the Spire folder (Steam or GOG, version 2.3.4), and press Build. About ten minutes later you have `sts3ds.cia` and `sts3ds.3dsx`. It needs nothing else installed and contains no game files. To make the exe itself: `make dev=0`, then `python tools/builder/make_exe.py sts3ds.elf` (its packages are in `tools/builder/requirements.txt`).
+`STS3DS-Builder.exe` makes the 3DS files from your own copy of the game. Windows only, nothing else to install.
 
-**From source:** needs devkitPro (3DS), makerom, bannertool, Python 3, ffmpeg, and your own copy's extracted assets in `sts-assets/` and decompiled source in `sts/`.
+1. Open it. It looks for your Steam or GOG copy of Slay the Spire (version 2.3.4); press Browse if it misses it.
+2. Choose where to save the files.
+3. Press **Build** and wait about ten minutes. It needs around 1.5 GB of free space while it works.
+
+You get `sts3ds.cia` to install, and `sts3ds.3dsx` for the Homebrew Launcher (goes in `/3ds/sts3ds/`). Your game is only read, never changed.
+
+The exe isn't signed, so Windows may warn about an unknown publisher. It contains no game files, but the files it makes do: keep those to yourself.
+
+To make the exe itself, [build from source](#build-from-source) first and set `PYCGFX` to a copy of pycgfx (it makes the HOME Menu logo):
+
+```
+pip install -r tools/builder/requirements.txt
+make dev=0 && python tools/builder/make_exe.py sts3ds.elf
+```
+
+## Build from source
+
+Needs devkitPro (3DS), makerom, bannertool, Python 3, ffmpeg, and your own copy's extracted assets in `sts-assets/` and decompiled source in `sts/`.
 
 ```
 python -m venv tools/.venv && tools/.venv/Scripts/pip install -r tools/requirements.txt
