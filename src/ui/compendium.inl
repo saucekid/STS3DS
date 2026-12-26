@@ -300,7 +300,7 @@ void compTop(float z) {
     if (compMode == 1) {
         char b[48]; std::snprintf(b, sizeof b, "%s (%d)", spr::kCardLibText[kLibTabText[libTab]], (int)libCards.size());
         shadowedMid(F_BODY, b, 200, 224, z + 0.034f, al(kGold, a), 1);
-    } else if (compMode) shadowedMid(F_BODY, "Tap one to read it.", 200, 224, z + 0.034f, al(kGold, a), 1);
+    } else if (compMode) shadowedMid(F_BODY, tr("Tap one to read it."), 200, 224, z + 0.034f, al(kGold, a), 1);
 }
 void compPanels(float z, float a) {
     const bool dy = dailyOpen(), cu = customOpen();
@@ -334,7 +334,7 @@ void compPanels(float z, float a) {
                    C2D_DrawImageAtRotated(img(g_charsel, spr::charsel::panel_blue), x, y, z + 0.003f, 0, &h, k, k); additive(false); }
         const char* head = spr::kMenuPanelsText[kHead[i]];
         const float hy = y - 294 * kPanK * k;
-        ringMid(hf, head, x, hy, z + 0.004f, al(kGold, a), 1, kRingDark);
+        { ui::Fit fit(hf, head, 310 * kPanK + 4); ringMid(hf, head, x, hy, z + 0.004f, al(kGold, a), 1, kRingDark); }
         const char* desc = spr::kMenuPanelsText[kDesc[i]];
         float dw = dw0;                                              // the narrowest that adds no line: the lines come out even
         for (const int n = ui::wrappedLines(df, desc, dw0); dw > 40 && ui::wrappedLines(df, desc, dw - 1) == n;) dw -= 1;
@@ -347,7 +347,7 @@ void compPanels(float z, float a) {
 void compBottom(float z) {
     const float a = compA;
     C2D_DrawRectSolid(0, 0, z, 320, 240, C(0, 0, 0, (u8)(255 * a)));
-    if (compMode == 0) { compPanels(z + 0.002f, a); if (state == COMPENDIUM || state == MENU) s.returnButton(z + 0.03f, "Return", 0, state != COMPENDIUM); return; }
+    if (compMode == 0) { compPanels(z + 0.002f, a); if (state == COMPENDIUM || state == MENU) s.returnButton(z + 0.03f, tr("Return"), 0, state != COMPENDIUM); return; }
     if (compMode == 1) {
         for (size_t i = 0; i < libCards.size(); i++) {
             const float x = 4 + (i % 4) * 80.0f, y = kGridY + (i / 4) * 108.0f - compScroll;
@@ -370,14 +370,15 @@ void compBottom(float z) {
             C2D_DrawImageAtRotated(img(g_charsel, kTab[i]), tabX(i), kTabY, z + 0.022f + (i == libTab ? 0.002f : 0), 0, &t, 0.72f, 1);
             const char* tl = spr::kCardLibText[kLibTabText[i]];   // buttonLabelFont at 0.9: GOLD, GRAY when not picked
             const ui::Font tf = ui::textWidth(F_BODY, tl) <= 45 ? F_BODY : F_DESC;
+            ui::Fit fit(tf, tl, 46);
             ringInk(tf, tl, tabX(i), kTabY, z + 0.025f, i == libTab ? al(kGold, a) : al(C(128, 128, 128), a), kRingLabel);
         }
         // View Upgrade (SingleCardViewPopup's checkbox), bottom right
         C2D_DrawRectSolid(208, 206, z + 0.028f, 112, 34, C(0, 0, 0, (u8)(160 * a)));
         C2D_DrawImageAtRotated(img(g_sheet, spr::ui_checkbox), 224, 222, z + 0.029f, 0, nullptr, 0.8f, 0.8f);
         if (s.viewUpgrade) C2D_DrawImageAtRotated(img(g_sheet, spr::ui_tick), 224, 222, z + 0.03f, 0, nullptr, 0.8f, 0.8f);
-        drawText(F_SMALL, spr::kSingleCardViewText[6], 238, 222 - inkMid(F_SMALL, 'n'), z + 0.03f, al(kGold, a), 0, true);
-        s.returnButton(z + 0.03f, "Return", 0, state != COMPENDIUM);
+        { const char* t = spr::kSingleCardViewText[6]; const ui::Font f = textWidth(F_SMALL, t) > 110 ? F_CARD : F_SMALL; ui::Fit fit(f, t, 78); drawText(f, t, 238, 222 - inkMid(f, 'n'), z + 0.03f, al(kGold, a), 0, true); }
+        s.returnButton(z + 0.03f, tr("Return"), 0, state != COMPENDIUM);
         return;
     }
     const bool rel = compMode == 2;
@@ -407,5 +408,5 @@ void compBottom(float z) {
             C2D_DrawImageAtRotated(Screen::relicImgL(relList[i]), x, y, z + 0.006f, 0, &t, 0.75f, 0.75f);
         } else C2D_DrawImageAtRotated(img(g_sheet, potionText(potList[i])->sprL), x, y, z + 0.006f, 0, &t, 0.9f, 0.9f);
     }
-    s.returnButton(z + 0.03f, "Return", 0, state != COMPENDIUM);
+    s.returnButton(z + 0.03f, tr("Return"), 0, state != COMPENDIUM);
 }

@@ -34,7 +34,7 @@ void galRelic(int i, float x, float y, float z, float k, float a) {
     C2D_ImageTint t; if (un) C2D_PlainImageTint(&t, C(0, 0, 0, (u8)(255 * a)), 1); else C2D_AlphaImageTint(&t, a); drawCentred(im, x, y, z + 0.001f, 0, &t, k, k);
 }
 void galCountLine(int kind, float x, float y, float z, float a) {    // "123 / 364 seen"; the potions aren't tracked: their number
-    char b[40]; if (kind < 2) std::snprintf(b, sizeof b, "%d / %d seen", galSeen[kind], galCount[kind]); else std::snprintf(b, sizeof b, "%d potions", galCount[2]);
+    char b[80]; if (kind < 2) std::snprintf(b, sizeof b, tr("%d / %d seen"), galSeen[kind], galCount[kind]); else std::snprintf(b, sizeof b, tr("%d potions"), galCount[2]);
     ringMid(F_BODY, b, x, y, z, al(kCream, a), 1, kRingDark);
 }
 void galleryTop(int mode, float z, float a) {                        // mode 0 all three, over their panels; 1-3 one of them
@@ -82,10 +82,10 @@ void stripsTop(float z, float a, int lit = -1) {
         if (lit == i) for (int e = 0; e < 2; e++) C2D_DrawRectSolid((e ? x + 98 : std::max(x, 0.0f)) - (e && i == 3 ? 3 : 0), 0, z + 0.001f, 2, 240, al(kGold, ta * 0.8f));
         if (lock) { C2D_ImageTint lt; C2D_AlphaImageTint(&lt, ta); drawCentred(img(g_ftue, spr::ftue::lock), x + 50, 128, z + 0.002f, 0, &lt, 0.9f, 0.9f); }
         ringMid(F_BODY, spr::kCharName[i], x + 50, 204, z + 0.002f, al(lock ? C(150, 150, 150) : kGold, ta), 1, kRingDark);
-        char b[40] = ""; const PlayerClass c = (PlayerClass)i; const int w = charstat::get("WIN_COUNT", c), d = charstat::get("LOSE_COUNT", c);
-        if (lock) std::snprintf(b, sizeof b, "Locked");
-        else if (w > 0) std::snprintf(b, sizeof b, "Ascension %d", ascMax(c));
-        else if (d) std::snprintf(b, sizeof b, "Floor %d", charstat::get("HIGHEST_FLOOR", c));
+        char b[80] = ""; const PlayerClass c = (PlayerClass)i; const int w = charstat::get("WIN_COUNT", c), d = charstat::get("LOSE_COUNT", c);
+        if (lock) std::snprintf(b, sizeof b, "%s", tr("Locked"));
+        else if (w > 0) std::snprintf(b, sizeof b, tr("Ascension %d"), ascMax(c));
+        else if (d) std::snprintf(b, sizeof b, tr("Floor %d"), charstat::get("HIGHEST_FLOOR", c));
         if (*b) ringMid(F_SMALL, b, x + 50, 221, z + 0.002f, al(kCream, ta), 1, kRingDark);
     }
 }

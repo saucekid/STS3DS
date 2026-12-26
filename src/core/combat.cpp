@@ -1,4 +1,5 @@
 // See combat.h. Comments name the original method each piece follows.
+#include "core/lang.h"
 #include "core/combat.h"
 namespace sts { std::unique_ptr<Power> makeRegenerateMonster(Creature* owner, int amount); }   // src/content/beyond.cpp
 #include "core/mods.h"
@@ -1164,7 +1165,7 @@ struct DiscardPileToTopOfDeckAction : Action {   // Headbutt
             }
             // gridSelectScreen.open(discardPile, 1, TEXT[0], false, false, false, false): no cancel
             c.choice = Combat::Choice(); c.choice.open = true; c.choice.from = c.discardPile; c.choice.need = 1;
-            c.choice.tip = "Choose a Card to Put on Top of Your Draw Pile.";
+            c.choice.tip = tr("Choose a Card to Put on Top of Your Draw Pile.");
             opened = true; return;
         }
         if (!c.choice.answered) return;
@@ -1242,7 +1243,7 @@ namespace {
 void openHandPick(Combat& c, const std::vector<Card*>& from, int need, const char* msg) {
     // HandCardSelectScreen.open(msg, amount, ...): "Choose a Card to <msg>" / "Choose <n> Cards to <msg>"
     c.choice = Combat::Choice(); c.choice.open = true; c.choice.fromHand = true; c.choice.from = from; c.choice.need = need;
-    c.choice.tip = need == 1 ? std::string("Choose a Card to ") + msg : "Choose " + std::to_string(need) + " Cards to " + msg;
+    c.choice.tip = need == 1 ? std::string(tr("Choose a Card to ")) + msg : tr("Choose ") + std::to_string(need) + tr(" Cards to ") + msg;
 }
 bool takePicks(Combat& c, std::vector<Card*>& out) {
     if (!c.choice.answered) return false;
@@ -1288,15 +1289,15 @@ struct ExhaustAction : Action {
         }
         isDone = true;
         if (c.hand.empty()) return;
-        if (any) { openHandPick(c, c.hand, amount, "Exhaust"); c.choice.anyNumber = true;   // TEXT[4] past one card
-                   if (amount != 1) c.choice.tip = "Choose Any Number of Cards to Exhaust";
+        if (any) { openHandPick(c, c.hand, amount, tr("Exhaust")); c.choice.anyNumber = true;   // TEXT[4] past one card
+                   if (amount != 1) c.choice.tip = std::string(tr("Choose Any Number of Cards to ")) + tr("Exhaust");
                    opened = true; isDone = false; return; }
         if ((int)c.hand.size() <= amount) {                 // !anyNumber: the whole hand, from the top
             int n = (int)c.hand.size();
             for (int i = 0; i < n; i++) c.moveToExhaustPile(c.hand.back());
             return;
         }
-        if (!isRandom) { openHandPick(c, c.hand, amount, "Exhaust"); opened = true; isDone = false; return; }
+        if (!isRandom) { openHandPick(c, c.hand, amount, tr("Exhaust")); opened = true; isDone = false; return; }
         for (int i = 0; i < amount; i++) c.moveToExhaustPile(c.hand[c.rng->cardRandomRng.random((int32_t)c.hand.size() - 1)]);
     }
 };
@@ -1345,7 +1346,7 @@ struct PutOnDeckAction : Action {
         }
         isDone = true;
         if ((int)c.hand.size() < amount) amount = (int)c.hand.size();
-        if ((int)c.hand.size() > amount) { openHandPick(c, c.hand, amount, "put on top of your draw pile"); opened = true; isDone = false; return; }
+        if ((int)c.hand.size() > amount) { openHandPick(c, c.hand, amount, tr("put on top of your draw pile")); opened = true; isDone = false; return; }
         for (int i = 0; i < (int)c.hand.size(); i++)        // as written: the loop's bound shrinks with the hand
             toDeck(c, c.hand[c.rng->cardRandomRng.random((int32_t)c.hand.size() - 1)]);
     }
@@ -1418,7 +1419,7 @@ struct ExhumeAction : Action {
             isDone = true; return;
         }
         isDone = true;
-        if (c.hand.size() == 10) { c.log(CombatEvent::Thought, &c.player, 0, "My hand is full!"); return; }
+        if (c.hand.size() == 10) { c.log(CombatEvent::Thought, &c.player, 102); return; }
         if (c.exhaustPile.empty()) return;
         if (c.exhaustPile.size() == 1) {
             if (!std::strcmp(c.exhaustPile[0]->def->id, "Exhume")) return;
@@ -1429,7 +1430,7 @@ struct ExhumeAction : Action {
         if (c.exhaustPile.empty()) { c.exhaustPile = exhumes; exhumes.clear(); return; }
         // gridSelectScreen.open(exhaustPile, 1, TEXT[0], false)
         c.choice = Combat::Choice(); c.choice.open = true; c.choice.from = c.exhaustPile; c.choice.need = 1;
-        c.choice.tip = "Select a Card to Return to Your Hand";
+        c.choice.tip = tr("Select a Card to Return to Your Hand");
         opened = true; isDone = false;
     }
 };
@@ -1498,7 +1499,7 @@ ActionPtr limitBreakAction() {
 ActionPtr spotWeaknessAction(int amount, Monster* m) {
     return lambdaAction([amount, m](Combat& c) {
         if (m && m->move.baseDamage >= 0) c.addToBottom(applyPowerAction(c, &c.player, &c.player, makeStrength(&c.player, amount), amount));
-        else c.log(CombatEvent::Thought, &c.player, 0, "That enemy does not intend to attack!");
+        else c.log(CombatEvent::Thought, &c.player, 0, tr("That enemy does not intend to attack!"));
     });
 }
 ActionPtr blockPerNonAttackAction(int block) {
@@ -1518,7 +1519,7 @@ ActionPtr makeTempCardInHandAction(const CardDef* def, int count, bool up) {
     return lambdaAction([def, count, up](Combat& c) {
         if (count == 0) return;
         int toDiscard = count + (int)c.hand.size() > 10 ? count + (int)c.hand.size() - 10 : 0;
-        if (toDiscard) c.log(CombatEvent::Thought, &c.player, 0, "My hand is full!");
+        if (toDiscard) c.log(CombatEvent::Thought, &c.player, 102);
         for (int i = 0; i < std::min(2, count - toDiscard); i++) c.log(CombatEvent::Sfx, nullptr, 0, "CARD_OBTAIN");   // playCardObtainSfx: the first two
         for (int i = 0; i < count - toDiscard; i++) addCardToHand(c, masterReality(c, c.makeCard(def, up)));
         for (int i = 0; i < toDiscard; i++) { Card* k = masterReality(c, c.makeCard(def, up)); c.discardPile.push_back(k); c.log(CombatEvent::CardCreated, &c.player, (int)k->uuid, def->id, nullptr, 2); }
@@ -1528,7 +1529,7 @@ ActionPtr makeTempCardInHandAction(const CardDef* def, int count, bool up) {
 ActionPtr makeTempCopyInHandAction(const Card& card) {
     return lambdaAction([snap = card](Combat& c) {
         Card* k = masterReality(c, c.makeStatEquivalentCopy(snap));
-        if (c.hand.size() >= 10) { c.log(CombatEvent::Thought, &c.player, 0, "My hand is full!"); c.discardPile.push_back(k); c.log(CombatEvent::CardCreated, &c.player, (int)k->uuid, k->def->id, nullptr, 2); }
+        if (c.hand.size() >= 10) { c.log(CombatEvent::Thought, &c.player, 102); c.discardPile.push_back(k); c.log(CombatEvent::CardCreated, &c.player, (int)k->uuid, k->def->id, nullptr, 2); }
         else { c.log(CombatEvent::Sfx, nullptr, 0, "CARD_OBTAIN"); addCardToHand(c, k); }
         c.addToTop(vfxAction(nullptr, Vfx::Wait, 0.8f));
     }, ActionType::CardManipulation);

@@ -61,8 +61,21 @@ static std::string hisCardName(const std::string& id) {     // getCardNameFromMe
 static std::string hisRelicName(const std::string& id) { const RelicDef* d = findRelicDef(id.c_str()); const spr::RelicText* t = d ? Screen::relicText(d) : nullptr; return t ? t->name : id; }
 static std::string hisDate(int64_t t) {                     // TEXT[34] "M/d/yyyy, h:mm a" (the console's clock is local time)
     const std::time_t tt = (std::time_t)t; const std::tm* m = std::gmtime(&tt); if (!m || t <= 0) return "";
-    char b[48]; std::snprintf(b, sizeof b, "%d/%d/%d, %d:%02d %s", m->tm_mon + 1, m->tm_mday, m->tm_year + 1900, m->tm_hour % 12 ? m->tm_hour % 12 : 12, m->tm_min, m->tm_hour < 12 ? "AM" : "PM");
-    return b;
+    std::string out;
+    for (const char* p = spr::kRunHistoryText[34]; *p;) {                                  // SimpleDateFormat
+        int n = 1; while (p[n] == *p) n++;
+        char b[16]; const int h12 = m->tm_hour % 12 ? m->tm_hour % 12 : 12;
+        const int v = *p == 'M' ? m->tm_mon + 1 : *p == 'd' ? m->tm_mday : *p == 'y' ? (n == 2 ? m->tm_year % 100 : m->tm_year + 1900) : *p == 'h' ? h12 : *p == 'H' ? m->tm_hour : *p == 'm' ? m->tm_min : -1;
+        if (*p == 'M' && n == 4) {                                                         // only Russian writes it out
+            static const char* const kMonth[] = {"января", "февраля", "марта", "апреля", "мая", "июня",
+                                                 "июля", "августа", "сентября", "октября", "ноября", "декабря"};
+            out += kMonth[m->tm_mon % 12];
+        } else if (v >= 0) { std::snprintf(b, sizeof b, "%0*d", std::min(n, 4), v); out += b; }
+        else if (*p == 'a') out += m->tm_hour < 12 ? "AM" : "PM";
+        else if (*p != '\'') out.append(p, n);
+        p += n;
+    }
+    return out;
 }
 static const char* hisClsName(int c) { static const int k[4] = {0, 1, 2, 35}; return spr::kRunHistoryText[k[c & 3]]; }
 static u32 hisClsColor(int c) { static const u32 k[4] = {C(255, 102, 102), C(127, 255, 0), C(135, 206, 235), C(238, 130, 238)}; return k[c & 3]; }
@@ -290,7 +303,7 @@ void hisTop(float z) {
     const float a = hisA;
     C2D_DrawRectSolid(-8, 0, z, 416, 240, C(0, 0, 0, (u8)(248 * a)));
     if (hisRuns.empty() || !hisLoaded) {                    // no run: TEXT[4], "NL" its line break
-        std::string t = hisAll.empty() || !hisRuns.empty() ? spr::kRunHistoryText[4] : "No runs match the filters.";
+        std::string t = hisAll.empty() || !hisRuns.empty() ? spr::kRunHistoryText[4] : tr("No runs match the filters.");
         const size_t n = t.find(" NL "); shadowedMid(F_LABEL, spr::kMenuPanelsText[24], 200, 70, z + 0.002f, al(kGold, a), 1);
         shadowedMid(F_REG, t.substr(0, n).c_str(), 200, 112, z + 0.002f, al(kCream, a), 1);
         if (n != std::string::npos) shadowedMid(F_REG, t.substr(n + 4).c_str(), 200, 134, z + 0.002f, al(kCream, a), 1);
@@ -391,7 +404,8 @@ void hisBottom(float z) {
             C2D_DrawRectSolid(x, 3, z + 0.007f, w, 20, on ? C(70, 80, 92, (u8)(255 * a)) : C(40, 48, 58, (u8)(255 * a)));
             const float tx = x + (s.buttonsMode ? 19 : 5);
             if (s.buttonsMode) { C2D_ImageTint kt; C2D_AlphaImageTint(&kt, a); C2D_DrawImageAt(img(g_sheet, k == 2 ? spr::btn_lr : k ? spr::btn_y : spr::btn_x), x + 2, 5, z + 0.008f, &kt, 0.9f, 0.9f); }
-            shadowedMid(hisFit(fl[k], x + w - 12 - tx, {F_BODY, F_DESC, F_CARD}), fl[k], tx, 13, z + 0.008f, al(kCream, a));
+            const float fw = x + w - 14 - tx; const ui::Font ff = hisFit(fl[k], fw, {F_BODY, F_DESC, F_CARD}); ui::Fit fit(ff, fl[k], fw);
+            shadowedMid(ff, fl[k], tx, 13, z + 0.008f, al(kCream, a));
             const float ax = x + w - 7; C2D_DrawTriangle(ax - 4, 10.5f, al(kGold, a), ax + 4, 10.5f, al(kGold, a), ax, 15.5f, al(kGold, a), z + 0.008f);
         }
     } else {
@@ -415,7 +429,7 @@ void hisBottom(float z) {
         shadowed(F_BOLD, fmtText(T[21], T[10], std::to_string(hisRelics.size())).c_str(), 9, o + hisRelicY, z + 0.003f, al(kGold, a));
         shadowed(F_BOLD, fmtText(T[21], T[9], std::to_string(hisDeckN)).c_str(), 9, o + hisDeckY, z + 0.003f, al(kGold, a));
         C2D_DrawRectSolid(0, 0, z + 0.006f, 320, kHisTop - 1, C(14, 17, 22, (u8)(255 * a))); C2D_DrawRectSolid(0, kHisTop - 1, z + 0.006f, 320, 1, rule);
-        char b[40]; std::snprintf(b, sizeof b, "Run %d of %d", hisSel + 1, (int)hisRuns.size());
+        char b[80]; std::snprintf(b, sizeof b, tr("Run %d of %d"), hisSel + 1, (int)hisRuns.size());
         shadowedMid(F_BOLD, b, 160, 13, z + 0.008f, al(kGold, a), 1);
         for (int k = 0; k < 2; k++) {                       // renderArrows: only where there is a run that way
             if (k ? hisSel + 1 >= (int)hisRuns.size() : hisSel == 0) continue;

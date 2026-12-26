@@ -19,6 +19,8 @@
 
 All four characters, all four acts, Ascension, Daily Climb, Custom and Endless runs.
 
+In English, French, German, Italian, Spanish, Brazilian Portuguese, Polish, Turkish, Russian, Ukrainian and Greek. It starts in your console's language; change it in Settings on the main menu.
+
 ## Install
 
 1. Make `sts3ds.cia` with the [builder](#builder), or [from source](#build-from-source).

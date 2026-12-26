@@ -2,6 +2,7 @@
 // it is still drawn from the pools and can be owned, it just does nothing yet. Add a relic by giving it an entry.
 #include <algorithm>
 #include <cstring>
+#include "core/lang.h"
 #include "core/combat.h"
 #include "core/mods.h"
 #include "core/relic.h"
@@ -254,7 +255,7 @@ struct GamblingChipAction : Action {
             c.choice = Combat::Choice(); c.choice.open = true; c.choice.fromHand = true; c.choice.from = c.hand;
             // HandCardSelectScreen.open(TEXT[notChip ? 1 : 0], 99, true, true): "Choose Any Number of Cards to " + it
             c.choice.need = 99; c.choice.anyNumber = true;
-            c.choice.tip = notChip ? "Choose Any Number of Cards to Replace" : "Choose Any Number of Cards to Replace (Gambling Chip)";
+            c.choice.tip = std::string(tr("Choose Any Number of Cards to ")) + (notChip ? tr("Replace") : tr("Replace (Gambling Chip)"));
             return;
         }
         if (!c.choice.answered) return;
@@ -296,7 +297,7 @@ struct ChooseOneColorlessAction : Action {
             }
             for (const CardDef* d : got) offer.push_back(c.makeCard(d));
             c.choice = Combat::Choice(); c.choice.open = true; c.choice.from = offer; c.choice.need = 1;
-            c.choice.tip = "Choose a Card";
+            c.choice.tip = tr("Choose a Card");
             return;
         }
         if (!c.choice.answered) return;
@@ -566,7 +567,7 @@ struct CodexAction : Action {
             if (got.size() != 3) { isDone = true; return; }
             for (const CardDef* d : got) offer.push_back(c.makeCard(d));
             c.choice = Combat::Choice(); c.choice.open = true; c.choice.from = offer; c.choice.need = 1;
-            c.choice.tip = "Choose a Card"; c.choice.canCancel = true;      // customCombatOpen(.., TEXT[1], skippable)
+            c.choice.tip = tr("Choose a Card"); c.choice.canCancel = true;      // customCombatOpen(.., TEXT[1], skippable)
             return;
         }
         if (!c.choice.answered) return;

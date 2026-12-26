@@ -1,6 +1,7 @@
 // Colorless cards' use(), following cards/colorless/* and their actions (actions/unique, actions/common). Numbers
 // (damage, block, magic, upgrades) come from the card table. The random cards (Chrysalis, Metamorphosis, Jack Of All
 // Trades) are drawn in use(), on cardRandomRng, as the original draws them; their spots when the actions run.
+#include "core/lang.h"
 #include "content/content.h"
 #include <algorithm>
 #include <cstring>
@@ -42,7 +43,7 @@ void drawPileToHand(Combat& c, Card* k) {
     auto it = std::find(c.drawPile.begin(), c.drawPile.end(), k); if (it == c.drawPile.end()) return;
     c.drawPile.erase(it);
     if (c.hand.size() >= 10) {
-        c.discardPile.push_back(k); c.log(CombatEvent::Thought, &c.player, 0, "My hand is full!");
+        c.discardPile.push_back(k); c.log(CombatEvent::Thought, &c.player, 102);
         c.log(CombatEvent::Discard, &c.player, (int)k->uuid);
         return;
     }
@@ -99,9 +100,9 @@ struct ForethoughtAction : Action {
         if (c.hand.empty()) return;
         if (c.hand.size() == 1 && !any) { toBottom(c, c.hand.back()); return; }
         // ForethoughtAction.TEXT[0]: "put on bottom of your draw pile."
-        if (!any) openHandPick(c, c.hand, 1, "put on bottom of your draw pile.");
-        else { openHandPick(c, c.hand, 99, "put on bottom of your draw pile."); c.choice.anyNumber = true;
-               c.choice.tip = "Choose Any Number of Cards to put on bottom of your draw pile."; }
+        if (!any) openHandPick(c, c.hand, 1, tr("put on bottom of your draw pile."));
+        else { openHandPick(c, c.hand, 99, tr("put on bottom of your draw pile.")); c.choice.anyNumber = true;
+               c.choice.tip = std::string(tr("Choose Any Number of Cards to ")) + tr("put on bottom of your draw pile."); }
         opened = true; isDone = false;
     }
 };
@@ -216,8 +217,8 @@ void useMayhem(Combat& c, Card& k, Monster*) { c.addToBottom(applyPowerAction(c,
 void useMetamorphosis(Combat& c, Card& k, Monster*) { randomIntoDraw(c, CardType::Attack, k.magicNumber); }
 void usePanache(Combat& c, Card& k, Monster*) { c.addToBottom(applyPowerAction(c, &c.player, &c.player, makeRedPower("Panache", &c.player, k.magicNumber), k.magicNumber)); }
 void useSadisticNature(Combat& c, Card& k, Monster*) { c.addToBottom(applyPowerAction(c, &c.player, &c.player, makeRedPower("Sadistic", &c.player, k.magicNumber), k.magicNumber)); }
-void useSecretTechnique(Combat& c, Card&, Monster*) { c.addToBottom(std::make_unique<TypeFromDeckToHand>(CardType::Skill, "Choose a Skill to Add to Your Hand")); }
-void useSecretWeapon(Combat& c, Card&, Monster*) { c.addToBottom(std::make_unique<TypeFromDeckToHand>(CardType::Attack, "Choose an Attack to Add to Your Hand.")); }
+void useSecretTechnique(Combat& c, Card&, Monster*) { c.addToBottom(std::make_unique<TypeFromDeckToHand>(CardType::Skill, tr("Choose a Skill to Add to Your Hand"))); }
+void useSecretWeapon(Combat& c, Card&, Monster*) { c.addToBottom(std::make_unique<TypeFromDeckToHand>(CardType::Attack, tr("Choose an Attack to Add to Your Hand."))); }
 void useTheBomb(Combat& c, Card& k, Monster*) { c.addToBottom(applyPowerAction(c, &c.player, &c.player, makeRedPower("TheBomb", &c.player, 3, k.magicNumber), 3)); }
 void useThinkingAhead(Combat& c, Card&, Monster*) {
     draw(c, 2);

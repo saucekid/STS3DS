@@ -1,5 +1,6 @@
 // The Silent's cards' use(), following cards/green/* (and tempCards/Shiv). Numbers (damage, block, magic, upgrades)
 // come from the card table. VFXActions keep the original's order and durations; the effects are drawn by the UI.
+#include "core/lang.h"
 #include "content/content.h"
 #include "core/rewards.h"
 #include "core/potion.h"
@@ -318,7 +319,7 @@ struct SetupAction : Action {
         isDone = true;
         if (c.hand.empty()) return;
         if (c.hand.size() == 1) { put(c, c.hand.back()); return; }
-        openHandPick(c, c.hand, 1, "put on top of your draw pile"); opened = true; isDone = false;
+        openHandPick(c, c.hand, 1, tr("put on top of your draw pile")); opened = true; isDone = false;
     }
 };
 void useSetup(Combat& c, Card&, Monster*) { c.addToBottom(std::make_unique<SetupAction>()); }

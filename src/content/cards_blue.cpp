@@ -1,6 +1,7 @@
 // The Defect's cards' use(), following cards/blue/* (the starters and commons; batch 2: the uncommons and rares). Numbers (damage, block,
 // magic, upgrades) come from the card table; the orbs are src/core/orb.cpp. VFXActions keep the original's order and
 // durations; the effects are drawn by the UI.
+#include "core/lang.h"
 #include "content/content.h"
 #include "core/character.h"
 #include "core/rewards.h"
@@ -420,7 +421,7 @@ void useRecycle(Combat& c, Card&, Monster*) {
             isDone = true;
             if (c.hand.empty()) return;
             if (c.hand.size() == 1) { take(c, c.hand.back()); return; }
-            openHandPick(c, c.hand, 1, "Exhaust"); opened = true; isDone = false;
+            openHandPick(c, c.hand, 1, tr("Exhaust")); opened = true; isDone = false;
         }
     };
     c.addToBottom(std::make_unique<RecycleAction>());
@@ -590,7 +591,7 @@ void useSeek(Combat& c, Card& card, Monster*) {
         static void take(Combat& c, Card* k) {
             auto it = std::find(c.drawPile.begin(), c.drawPile.end(), k); if (it == c.drawPile.end()) return;
             c.drawPile.erase(it);
-            if (c.hand.size() >= 10) { c.discardPile.push_back(k); c.log(CombatEvent::Thought, &c.player, 0, "My hand is full!"); return; }
+            if (c.hand.size() >= 10) { c.discardPile.push_back(k); c.log(CombatEvent::Thought, &c.player, 102); return; }
             addCardToHand(c, k);
         }
         void update(Combat& c) override {

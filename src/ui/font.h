@@ -1,5 +1,5 @@
 // Bitmap fonts baked from the game's own faces at the pixel sizes the screens use (tools/bake_fonts.py ->
-// romfs:/gfx/fonts.{t3x,bin}). Glyphs are drawn 1:1 at whole pixels, outline pass then fill, so nothing is scaled
+// romfs:/gfx/fonts<set>.{t3x,bin}). Glyphs are drawn 1:1 at whole pixels, outline pass then fill, so nothing is scaled
 // on the GPU and small text stays sharp. Order must match FONTS in tools/bake_fonts.py.
 #pragma once
 #include <citro2d.h>
@@ -8,7 +8,7 @@ namespace ui {
 
 enum Font : int { F_TINY, F_SMALL, F_BODY, F_BOLD, F_BIG, F_BANNER, F_CARD, F_TITLE9, F_QUOTE, F_REG, F_LABEL, F_DESC, F_COUNT };
 
-bool fontsLoad();
+bool fontsLoad(const char* set = "");   // romfs:/gfx/fonts<set>: a script's letters ("" English), in place of the last
 void fontsFree();
 float lineHeight(Font f);
 float textWidth(Font f, const char* s);
@@ -34,6 +34,9 @@ void drawTextInkCentred(Font f, const char* s, float cx, float cy, float z, u32 
 // Word-wrapped to width w (explicit '\n' too); align applies per line; returns the height used.
 float drawWrapped(Font f, const char* s, float x, float y, float w, float z, u32 col, int align = 0, bool outline = true,
                   float lineGap = 0);
+// While one lives, text is drawn (and measured) narrower, down to `least` of its width, so that s fits maxW: a language's
+// long names. English keeps its sizes (they are laid out to fit).
+struct Fit { Fit(Font f, const char* s, float maxW, float least = 0.7f); explicit Fit(float k); ~Fit(); Fit(const Fit&) = delete; };
 // Lines drawWrapped would produce.
 int wrappedLines(Font f, const char* s, float w);
 

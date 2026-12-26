@@ -11,28 +11,28 @@ namespace ui {
 namespace {
 
 struct Glyph { Tex3DS_SubTexture fill, ring; short xo, yo, w, h; float adv; bool ink; };
-struct FontData { short asc = 0, desc = 0; Glyph g[224]; C3D_Tex* tex = nullptr; bool ok = false; };   // g: bytes 32-255 (bake_fonts.py: ASCII, extra Latin at 128+, Latin-1)
+struct FontData { short asc = 0, desc = 0; std::vector<Glyph> g; C3D_Tex* tex = nullptr; bool ok = false; };   // g: one for each of g_chars
+std::vector<unsigned short> g_chars;   // the sheet's code points in order (bake_fonts.py): ASCII from 32 on, then its script's letters
 
-C2D_SpriteSheet g_fonts;
+C2D_SpriteSheet g_fonts, g_big;   // g_big: another script's large faces, a sheet of their own
 u32 g_ring = 0; float g_ringA = 0.85f;   // setOutlineAlpha: the ring's alpha x the text's
 int g_shadowOff = 0; float g_shadowA = 0;   // setShadow   // outline rgb (C2D colours are 0xAABBGGRR)
 FontData g_f[F_COUNT];
+float g_sx = 1;   // Fit: the glyphs' width
 
 short rd16(FILE* f) { unsigned char b[2]; if (std::fread(b, 1, 2, f) != 2) return 0; return (short)(b[0] | b[1] << 8); }
 
-const Glyph* glyph(const FontData& fd, unsigned char c) { return c >= 32 && (c <= 126 || fd.g[c - 32].ink) ? &fd.g[c - 32] : &fd.g['?' - 32]; }
-
-// The sheet's slot for a code point: ASCII and Latin-1 at their own codes, the other Latin letters the game's names use
-// at 128+ (the order of EXTRA in tools/bake_fonts.py), typographic quotes and dashes as their plain ones.
-unsigned char slotOf(unsigned cp) {
-    static const unsigned short kExtra[] = {0x11f, 0x131, 0x142, 0x141, 0x15f, 0x15e, 0x130, 0x11e, 0x161, 0x10d, 0x17e, 0x107,
-                                            0x144, 0x15b, 0x17c, 0x105, 0x119, 0x160, 0x10c, 0x17d, 0x158, 0x159, 0x151, 0x171};
-    if (cp < 127 || (cp >= 160 && cp <= 255)) return (unsigned char)cp;
-    for (unsigned i = 0; i < sizeof kExtra / sizeof *kExtra; i++) if (kExtra[i] == cp) return (unsigned char)(128 + i);
-    if (cp == 0x2018 || cp == 0x2019) return '\'';
-    if (cp == 0x201c || cp == 0x201d) return '"';
-    if (cp == 0x2013 || cp == 0x2014) return '-';
-    return '?';
+const Glyph* glyph(const FontData& fd, unsigned cp) {
+    static const Glyph none{};
+    if (fd.g.size() < 95) return &none;
+    if (cp >= 32 && cp < 127) return &fd.g[cp - 32];
+    if (cp == 0xA0 || cp == 0x202F || cp == 0x2009) return &fd.g[0];   // spaces that don't break
+    auto it = std::lower_bound(g_chars.begin() + 95, g_chars.end(), cp);
+    if (it != g_chars.end() && *it == cp && fd.g[it - g_chars.begin()].ink) return &fd.g[it - g_chars.begin()];
+    if (cp == 0x2018 || cp == 0x2019) return &fd.g['\'' - 32];         // typographic marks the face lacks, as their plain ones
+    if (cp == 0x201c || cp == 0x201d || cp == 0x201e) return &fd.g['"' - 32];
+    if (cp == 0x2013 || cp == 0x2014) return &fd.g['-' - 32];
+    return &fd.g['?' - 32];
 }
 // The glyph at p (one UTF-8 character; a stray byte reads as itself), p moved past it.
 const Glyph* nextGlyph(const FontData& fd, const char*& p, const char* end) {
@@ -47,7 +47,7 @@ const Glyph* nextGlyph(const FontData& fd, const char*& p, const char* end) {
         cp = cp << 6 | (b & 0x3F);
     }
     p += more;
-    return glyph(fd, slotOf(cp));
+    return glyph(fd, cp);
 }
 
 // One line (no '\n'), pen at whole pixels.
@@ -59,8 +59,8 @@ void drawLine(const FontData& fd, const char* s, size_t n, float x, float y, flo
         float pen = x;
         for (const char *q = s, *qe = s + n; q < qe;) {
             const Glyph* g = nextGlyph(fd, q, qe);
-            if (g->ink) C2D_DrawImageAt({fd.tex, &g->fill}, std::floor(pen + 0.5f) + g->xo + g_shadowOff, std::floor(y + 0.5f) + g->yo + g_shadowOff, z - 0.0002f, &t, 1, 1);
-            pen += g->adv;
+            if (g->ink) C2D_DrawImageAt({fd.tex, &g->fill}, std::floor(pen + 0.5f) + g->xo + g_shadowOff, std::floor(y + 0.5f) + g->yo + g_shadowOff, z - 0.0002f, &t, g_sx, 1);
+            pen += g->adv * g_sx;
         }
     }
     for (int pass = outline ? 0 : 1; pass < 2; pass++) {
@@ -71,9 +71,9 @@ void drawLine(const FontData& fd, const char* s, size_t n, float x, float y, flo
             const Glyph* g = nextGlyph(fd, q, qe);
             if (g->ink) {
                 C2D_Image im = {fd.tex, pass ? &g->fill : &g->ring};
-                C2D_DrawImageAt(im, std::floor(pen + 0.5f) + g->xo, std::floor(y + 0.5f) + g->yo, z + pass * 0.0002f, &t, 1, 1);
+                C2D_DrawImageAt(im, g_sx < 1 ? pen + g->xo * g_sx : std::floor(pen + 0.5f) + g->xo, std::floor(y + 0.5f) + g->yo, z + pass * 0.0002f, &t, g_sx, 1);
             }
-            pen += g->adv;
+            pen += g->adv * g_sx;
         }
     }
 }
@@ -81,7 +81,7 @@ void drawLine(const FontData& fd, const char* s, size_t n, float x, float y, flo
 float lineWidth(const FontData& fd, const char* s, size_t n) {
     float w = 0;
     for (const char *q = s, *qe = s + n; q < qe;) w += nextGlyph(fd, q, qe)->adv;
-    return w;
+    return w * g_sx;
 }
 
 // Splits s into lines no wider than w (words kept whole unless a word alone is wider).
@@ -90,7 +90,7 @@ void wrap(const FontData& fd, const char* s, float w, std::vector<std::pair<cons
     while (*p) {
         const char* lineStart = p; const char* lastBreak = nullptr; float width = 0;
         while (*p && *p != '\n') {
-            const char* q = p; float a = nextGlyph(fd, q, p + 4)->adv;   // a NUL stops the decode (not a continuation byte)
+            const char* q = p; float a = nextGlyph(fd, q, p + 4)->adv * g_sx;   // a NUL stops the decode (not a continuation byte)
             if (*p == ' ') lastBreak = p;
             if (width + a > w && p > lineStart) {
                 if (lastBreak) p = lastBreak;
@@ -108,18 +108,28 @@ void wrap(const FontData& fd, const char* s, float w, std::vector<std::pair<cons
 
 } // namespace
 
-bool fontsLoad() {
-    g_fonts = C2D_SpriteSheetLoad("romfs:/gfx/fonts.t3x");
-    FILE* f = std::fopen("romfs:/gfx/fonts.bin", "rb");
+bool fontsLoad(const char* set) {
+    fontsFree();
+    char path[40]; std::snprintf(path, sizeof path, "romfs:/gfx/fonts%s.t3x", set);
+    g_fonts = C2D_SpriteSheetLoad(path);
+    if (*set) {
+        std::snprintf(path, sizeof path, "romfs:/gfx/fonts%s_big.t3x", set);
+        if (!(g_big = C2D_SpriteSheetLoad(path))) return false;
+        std::snprintf(path, sizeof path, "romfs:/gfx/fonts%s.t3x", set);
+    }
+    std::strcpy(std::strrchr(path, '.'), ".bin");
+    FILE* f = std::fopen(path, "rb");
     if (!g_fonts || !f) { if (f) std::fclose(f); return false; }
-    char magic[4]; if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, "STF1", 4)) { std::fclose(f); return false; }
-    int count = rd16(f);
+    char magic[4]; if (std::fread(magic, 1, 4, f) != 4 || std::memcmp(magic, "STF2", 4)) { std::fclose(f); return false; }
+    int count = rd16(f), n = rd16(f), at[2] = {};
+    g_chars.resize(n); for (unsigned short& ch : g_chars) ch = (unsigned short)rd16(f);
     for (int i = 0; i < count && i < F_COUNT; i++) {
         FontData& fd = g_f[i];
         fd.asc = rd16(f); fd.desc = rd16(f);
-        float W = rd16(f), H = rd16(f); int n = rd16(f);
-        C2D_Image img = C2D_SpriteSheetGetImage(g_fonts, i);
-        fd.tex = img.tex;
+        float W = rd16(f), H = rd16(f); fd.g.assign(n, Glyph{});
+        const bool big = g_big && (i == F_BIG || i == F_BANNER || i == F_REG || i == F_LABEL);
+        C2D_Image img = C2D_SpriteSheetGetImage(big ? g_big : g_fonts, at[big]++);
+        fd.tex = img.tex; if (*set) C3D_TexSetFilter(fd.tex, GPU_LINEAR, GPU_LINEAR);   // Fit's narrower letters
         const Tex3DS_SubTexture& s = *img.subtex;
         auto sub = [&](int px, int py, int w, int h) {
             Tex3DS_SubTexture t;
@@ -130,7 +140,6 @@ bool fontsLoad() {
         };
         for (int k = 0; k < n; k++) {
             short r[9]; for (short& v : r) v = rd16(f);
-            if (k >= 224) continue;
             Glyph& g = fd.g[k];
             g.w = r[4]; g.h = r[5]; g.xo = r[6]; g.yo = r[7]; g.adv = r[8] / 64.0f; g.ink = g.w > 0;
             if (g.ink) { g.fill = sub(r[0], r[1], g.w, g.h); g.ring = sub(r[2], r[3], g.w, g.h); }
@@ -141,8 +150,17 @@ bool fontsLoad() {
     return true;
 }
 
-void fontsFree() { if (g_fonts) C2D_SpriteSheetFree(g_fonts); g_fonts = nullptr; }
+void fontsFree() {
+    for (C2D_SpriteSheet* s : {&g_fonts, &g_big}) { if (*s) C2D_SpriteSheetFree(*s); *s = nullptr; }
+    for (FontData& fd : g_f) fd.ok = false;
+}
 
+Fit::Fit(float k) { g_sx = g_big ? k : 1; }
+Fit::Fit(Font f, const char* s, float maxW, float least) {
+    g_sx = 1; const float w = g_big ? textWidth(f, s) : 0;
+    if (w > maxW) g_sx = std::max(least, maxW / w);
+}
+Fit::~Fit() { g_sx = 1; }
 float lineHeight(Font f) { return g_f[f].asc + g_f[f].desc; }
 void setOutlineColor(u32 rgb) { g_ring = rgb & 0x00FFFFFF; }
 void setOutlineAlpha(float a) { g_ringA = a; }
@@ -187,8 +205,8 @@ void drawTextInkCentred(Font f, const char* s, float cx, float cy, float z, u32 
     float pen = 0, l = 1e9f, r = -1e9f, t = 1e9f, b = -1e9f;
     for (const char *q = s, *qe = s + n; q < qe;) {
         const Glyph* g = nextGlyph(fd, q, qe);
-        if (g->ink) { l = std::min(l, pen + g->xo); r = std::max(r, pen + g->xo + g->w); t = std::min<float>(t, g->yo); b = std::max<float>(b, g->yo + g->h); }
-        pen += g->adv;
+        if (g->ink) { l = std::min(l, pen + g->xo * g_sx); r = std::max(r, pen + (g->xo + g->w) * g_sx); t = std::min<float>(t, g->yo); b = std::max<float>(b, g->yo + g->h); }
+        pen += g->adv * g_sx;
     }
     if (l > r) return;
     float lw = lineWidth(fd, s, n);
@@ -212,9 +230,9 @@ void drawTextScaled(Font f, const char* s, float x, float cy, float z, u32 col, 
             const Glyph* g = nextGlyph(fd, q, qe);
             if (g->ink) {
                 C2D_Image im = {fd.tex, pass ? &g->fill : &g->ring};
-                C2D_DrawImageAt(im, px + g->xo * scale, top + g->yo * scale, z + pass * 0.0002f, &t, scale, scale);
+                C2D_DrawImageAt(im, px + g->xo * scale * g_sx, top + g->yo * scale, z + pass * 0.0002f, &t, scale * g_sx, scale);
             }
-            px += g->adv * scale;
+            px += g->adv * scale * g_sx;
         }
     }
 }

@@ -196,7 +196,7 @@ void extraPopup(const TrayX& e, float a, bool prev, bool next, float ox, float o
     C2D_DrawImageAtRotated(img(g_sheet, spr::relic_popup), cx - 4.5f * k, cy + 29 * k, z, 0, &t, 1, 1);
     C2D_DrawImageAtRotated(extraImg(e, 2), cx, cy - 22, z + 0.003f, 0, &t, e.isBlight ? 0.8f : 1, e.isBlight ? 0.8f : 1);
     drawText(F_BOLD, e.isBlight ? spr::kBlights[e.id].name : spr::kRunMods[e.id].name, cx, cy - 92, z + 0.004f, withA(kCream), 1);
-    drawText(F_SMALL, e.isBlight ? "Blight" : "Modifier", cx, cy - 76, z + 0.004f, withA(e.isBlight ? kRed : kGold), 1);
+    drawText(F_SMALL, e.isBlight ? tr("Blight") : tr("Modifier"), cx, cy - 76, z + 0.004f, withA(e.isBlight ? kRed : kGold), 1);
     auto tl = layoutRich(extraDesc(e).c_str(), F_CARD, 140, kTipText); const float lh = ui::lineHeight(F_CARD) + 1;
     drawRuns(tl, F_CARD, cx, std::floor(cy + 40 - tl.size() * lh / 2), lh, z + 0.004f, a, 1, false);
     (void)prev; (void)next;

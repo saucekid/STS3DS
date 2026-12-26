@@ -31,7 +31,7 @@ struct ActEndUi : RoomUi {
         line(F_BIG, spr::kDungeonText[k], 92, 0.3f, kCream);
         line(F_BANNER, spr::kDungeonText[k + 1], 122, 0.7f, kGold);
         // the port's word: the run ends here
-        line(F_BODY, "Complete", 156, 1.5f, C(190, 190, 190));
+        line(F_BODY, tr("Complete"), 156, 1.5f, C(190, 190, 190));
     }
     void drawBottom() override {
         C2D_DrawRectangle(0, 0, 0.01f, 320, 240, C(20, 16, 22), C(20, 16, 22), C(8, 6, 8), C(8, 6, 8));

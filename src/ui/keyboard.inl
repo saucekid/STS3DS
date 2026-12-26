@@ -101,11 +101,11 @@ void kbTop(float z) {
     shadowedMid(F_SMALL, b, 340, 144, z + 0.004f, al(C(160, 166, 172), a), 2);
     if (kbSeed) ui::drawWrapped(F_SMALL, spr::kSeedPanelText[4], 50, 160, 300, z + 0.004f, C(255, 77, 77, (u8)(255 * a)), 1, false);   // SeedPanel's warning
     if (s.buttonsMode) {
-        const char* const lab[3] = {"Type", "Delete", "Shift"}; const int gl[3] = {spr::btn_a, spr::btn_b, spr::btn_x}; const int n = kbSeed ? 2 : 3;
+        const char* const lab[3] = {tr("Type"), tr("Delete"), tr("Shift")}; const int gl[3] = {spr::btn_a, spr::btn_b, spr::btn_x}; const int n = kbSeed ? 2 : 3;
         float w = 0; for (int i = 0; i < n; i++) w += 34 + textWidth(F_BODY, lab[i]);
-        const float sw = 36 + textWidth(F_BODY, "Confirm"); float x = 200 - (w + sw) / 2; C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
+        const float sw = 36 + textWidth(F_BODY, tr("Confirm")); float x = 200 - (w + sw) / 2; C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
         for (int i = 0; i < n; i++) { C2D_DrawImageAt(img(g_sheet, gl[i]), x, 204, z + 0.004f, &t, 1, 1); shadowedMid(F_BODY, lab[i], x + 17, 211, z + 0.004f, al(kCream, a)); x += 34 + textWidth(F_BODY, lab[i]); }
-        startPill(x, 211, z + 0.004f, a); shadowedMid(F_BODY, "Confirm", x + 36, 211, z + 0.004f, al(kCream, a));
+        startPill(x, 211, z + 0.004f, a); shadowedMid(F_BODY, tr("Confirm"), x + 36, 211, z + 0.004f, al(kCream, a));
     }
 }
 void kbBottom(float z) {

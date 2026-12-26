@@ -5,7 +5,7 @@
 // Abandon Run ribbon at its tab and the Save & Quit ribbon curling up from its bottom-right corner, over the room
 // darkened to 0.85 black (showBlackScreen). Here the folder is the touch screen: the game's art, cut to 320 px under
 // the bar (tools/pack_proto.py, the options sheet), holding the options a 3DS has. The PC-only ones (resolution,
-// fullscreen, VSync, framerate, background mute, ambience, language, data upload, card hotkeys) are left out.
+// fullscreen, VSync, framerate, background mute, ambience, data upload, card hotkeys) are left out.
 //
 // The top screen keeps the game's dark room. Port: it is also where a changed option shows itself, on the paused
 // scene: the black lifts for a moment and Screenshake shakes it, Display blocked damage floats a blue number off the
@@ -27,8 +27,9 @@ struct SettingsView {
     bool saved = false;          // saveExists() as the menu opened: a look at the SD card each frame took 40 ms
     bool goInput = false;        // the Input Settings tab was picked (the main menu only): HomeUi opens it
     bool fromMenu = false;       // opened from the main menu: no run, so no Abandon Run or Save & Quit ribbons
+    int langPick = -1;           // the language list: the one lit, -1 closed
 } st;
-enum { OPT_SHAKE, OPT_MASTER, OPT_MUSIC, OPT_SOUND, OPT_BLOCKED, OPT_HANDCONF, OPT_AUTOAIM, OPT_SUM, OPT_FAST, OPT_NOFX, OPT_ABANDON, OPT_EXIT, OPT_N };
+enum { OPT_SHAKE, OPT_MASTER, OPT_MUSIC, OPT_SOUND, OPT_BLOCKED, OPT_HANDCONF, OPT_AUTOAIM, OPT_SUM, OPT_FAST, OPT_NOFX, OPT_LANG, OPT_ABANDON, OPT_EXIT, OPT_N };
 bool settingsUp() const { return st.on; }
 bool canOpenSettings() const { return run.active && !deathUp() && !ftueUp() && fadeDir == 0; }
 
@@ -45,6 +46,7 @@ static float optRowY(int k) {                                        // a row's 
     case OPT_MASTER: case OPT_MUSIC: case OPT_SOUND: return 94 + (k - OPT_MASTER) * 17;
     case OPT_HANDCONF: return 195;                                   // two lines (11 apart)
     case OPT_AUTOAIM: return 189;
+    case OPT_LANG: return 172;
     }
     return 0;
 }
@@ -58,12 +60,13 @@ void optBox(int k, float& x0, float& y0, float& x1, float& y1) const {
     case OPT_HANDCONF: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + kOptLine + 6; break;
     case OPT_AUTOAIM:
         x0 = 164; x1 = st.fromMenu ? 311 : 280; y0 = optRowY(k) - 8; y1 = optRowY(k) + (st.fromMenu ? 8 : kOptLine + 6); break;   // in a run: beside Save & Quit's curl
+    case OPT_LANG: x0 = 164; x1 = 311; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
     case OPT_ABANDON: x0 = 188; x1 = 316; y0 = 23; y1 = 48; break;
     case OPT_EXIT: x0 = 182; x1 = 320; y0 = 216 + kOptY; y1 = 240 + kOptY; break;   // in the screen's corner
     default: x0 = 164; x1 = 311; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
     }
 }
-bool optShown(int k) const { return !st.fromMenu || (k != OPT_ABANDON && k != OPT_EXIT); }
+bool optShown(int k) const { return st.fromMenu ? k != OPT_ABANDON && k != OPT_EXIT : k != OPT_LANG; }   // the language: on the main menu, as in the game
 bool onOpt(int k, int px, int py) const { if (!optShown(k)) return false; float x0, y0, x1, y1; optBox(k, x0, y0, x1, y1); return px >= x0 && px < x1 && py >= y0 && py < y1; }
 int& optVolume(int k) { return k == OPT_MASTER ? g_opt.master : k == OPT_MUSIC ? g_opt.music : g_opt.sound; }
 bool& optToggle(int k) { return k == OPT_SHAKE ? g_opt.shake : k == OPT_BLOCKED ? g_opt.blocked : k == OPT_AUTOAIM ? g_opt.autoAim : k == OPT_SUM ? g_opt.sum : k == OPT_FAST ? g_opt.fast : k == OPT_NOFX ? g_opt.noFx : g_opt.handConf; }
@@ -108,7 +111,16 @@ void pressOption(int k) {
     if (isSlider(k)) return;
     if (k == OPT_ABANDON) { sfx::play("UI_CLICK_1"); st.pop = st.popKind = 1; st.yesSel = false; return; }   // popup(ABANDON_MID_RUN)
     if (k == OPT_EXIT) { sfx::play("UI_CLICK_1"); st.pop = st.popKind = 2; st.yesSel = false; return; }      // popup(EXIT)
+    if (k == OPT_LANG) { sfx::play("UI_CLICK_1"); st.langPick = lang::now; return; }
     flipOption(k);
+}
+// LanguageDropdown as a list of its own over the folder, two columns; picked, every text and the letters change at once
+static constexpr float kLgX = 40, kLgY = 52, kLgW = 120, kLgH = 24; static constexpr int kLgRows = 6;
+static void langBox(int i, float& x, float& y) { x = kLgX + i / kLgRows * kLgW; y = kLgY + i % kLgRows * kLgH; }
+static int langAt(int px, int py) { for (int i = 0; i < lang::kCount; i++) { float x, y; langBox(i, x, y); if (px >= x && px < x + kLgW && py >= y && py < y + kLgH) return i; } return -1; }
+void pickLanguage(int i) {
+    sfx::play("UI_CLICK_1"); st.langPick = -1;
+    if (i != lang::now) nextLang = i;                    // once this frame is drawn (run())
 }
 // ConfirmPopup.yesButtonEffect
 void confirmSettings() {
@@ -126,13 +138,14 @@ static int optNext(int k, int dir) {
         /* SHAKE    */ {OPT_ABANDON, OPT_NOFX, -1, OPT_MASTER},
         /* MASTER   */ {OPT_ABANDON, OPT_MUSIC, -1, -1},
         /* MUSIC    */ {OPT_MASTER, OPT_SOUND, -1, -1},
-        /* SOUND    */ {OPT_MUSIC, OPT_AUTOAIM, -1, -1},
+        /* SOUND    */ {OPT_MUSIC, OPT_LANG, -1, -1},
         /* BLOCKED  */ {OPT_SUM, OPT_HANDCONF, -1, OPT_AUTOAIM},
         /* HANDCONF */ {OPT_BLOCKED, OPT_FAST, -1, OPT_AUTOAIM},
-        /* AUTOAIM  */ {OPT_SOUND, OPT_EXIT, OPT_BLOCKED, -1},
+        /* AUTOAIM  */ {OPT_LANG, OPT_EXIT, OPT_BLOCKED, -1},
         /* SUM      */ {OPT_NOFX, OPT_BLOCKED, -1, OPT_AUTOAIM},
         /* FAST     */ {OPT_HANDCONF, -1, -1, OPT_EXIT},
         /* NOFX     */ {OPT_SHAKE, OPT_SUM, -1, OPT_SOUND},
+        /* LANG     */ {OPT_SOUND, OPT_AUTOAIM, OPT_BLOCKED, -1},
         /* ABANDON  */ {-1, OPT_MASTER, OPT_SHAKE, -1},
         /* EXIT     */ {OPT_AUTOAIM, -1, OPT_FAST, -1},
     };
@@ -159,6 +172,16 @@ void settingsInput(u32 down, u32 up, u32 held) {
         if (down & (KEY_DLEFT | KEY_DRIGHT)) { st.yesSel = !st.yesSel; sfx::play("UI_HOVER"); }
         if (down & KEY_A) { sfx::play("UI_CLICK_1"); if (st.yesSel) confirmSettings(); else st.pop = 0; }
         else if (down & KEY_B) { sfx::play("UI_CLICK_1"); st.pop = 0; }
+        return;
+    }
+    if (st.langPick >= 0) {
+        if (down & KEY_TOUCH) { st.lastX = t.px; st.lastY = t.py; st.press = langAt(t.px, t.py); if (st.press >= 0) st.langPick = st.press; return; }
+        if (held & KEY_TOUCH) { st.lastX = t.px; st.lastY = t.py; return; }
+        if (up & KEY_TOUCH) { const int p = langAt(st.lastX, st.lastY), was = st.press; st.press = -1; if (p >= 0 && p == was) pickLanguage(p); else if (p < 0 && was < 0) { sfx::play("UI_CLICK_1"); st.langPick = -1; } return; }
+        const int d = (down & KEY_DUP) ? -1 : (down & KEY_DDOWN) ? 1 : (down & KEY_DLEFT) ? -kLgRows : (down & KEY_DRIGHT) ? kLgRows : 0;
+        if (d && st.langPick + d >= 0 && st.langPick + d < lang::kCount) { st.langPick += d; sfx::play("UI_HOVER"); }
+        if (down & KEY_A) pickLanguage(st.langPick);
+        else if (down & KEY_B) { sfx::play("UI_CLICK_1"); st.langPick = -1; }
         return;
     }
     t.py = (u16)(t.py + kOptY);                          // the folder is drawn kOptY higher
@@ -193,7 +216,7 @@ void settingsInput(u32 down, u32 up, u32 held) {
     if (dir >= 2 && isSlider(st.focus)) {                // Slider: inspectLeft / inspectRight
         setVolume(st.focus, optVolume(st.focus) + (dir == 2 ? -5 : 5)); releaseSlider(st.focus);
     } else if (dir >= 0) {
-        int n = optNext(st.focus, dir);
+        int n = optNext(st.focus, dir); if (n == OPT_LANG && !optShown(n)) n = optNext(n, dir);
         if (n >= 0 && optShown(n)) { st.focus = n; sfx::play("UI_HOVER"); }
     }
     if (down & KEY_A) pressOption(st.focus);
@@ -228,9 +251,9 @@ void settingsTop() {
     u32 col = C(191, 191, 191, (u8)(255 * st.a));
     struct H { int icon; const char* label; };
     const bool slider = isSlider(st.focus) && !st.pop;
-    const H hs[3] = {{st.pop ? spr::btn_lr : spr::btn_ud, "Choose"},
-                     {slider ? spr::btn_lr : spr::btn_a, slider ? "Adjust" : st.pop ? "Confirm" : st.focus >= OPT_ABANDON ? "Select" : "Toggle"},
-                     {spr::btn_b, st.pop ? "Back" : spr::kSettingsScreenText[4]}};
+    const H hs[3] = {{st.pop ? spr::btn_lr : spr::btn_ud, tr("Choose")},
+                     {slider ? spr::btn_lr : spr::btn_a, slider ? tr("Adjust") : st.pop ? tr("Confirm") : st.focus >= OPT_LANG ? tr("Select") : tr("Toggle")},
+                     {spr::btn_b, st.pop ? tr("Back") : spr::kSettingsScreenText[4]}};
     float w = 0; for (const H& h : hs) w += 18 + textWidth(F_SMALL, h.label) + 16;
     float x = std::floor(200 - (w - 16) / 2), yc = 224;
     for (const H& h : hs) {
@@ -241,7 +264,8 @@ void settingsTop() {
 }
 
 // ---- the touch screen: the folder and its options (OptionsPanel.render), the ribbons, Return, the popup
-static void optText(const char* s, float x, float cy, float z, u32 col, float a, int align = 0) {   // renderSmartText: cream, soft shadow
+static void optText(const char* s, float x, float cy, float z, u32 col, float a, int align = 0, float end = 0) {   // renderSmartText: cream, soft shadow; end: where the room for it ends (its box's side)
+    ui::Fit fit(F_DESC, s, align ? 400 : (end > 0 ? end : x < 160 ? 153 : 308) - x);
     ui::setShadow(1, 0.25f);
     drawText(F_DESC, s, x, std::floor(cy - inkMid(F_DESC, 'H') + 0.5f), z, withAlpha(col, a), align, false);   // 11 px (the game's size here would be 6)
     ui::setShadow(0, 0);
@@ -261,6 +285,24 @@ static std::string optPart(const char* s, int i) {     // one line of a " NL "-j
     for (int k = 0; k < i; k++) { size_t n = all.find(" NL ", at); if (n == std::string::npos) return ""; at = n + 4; }
     size_t e = all.find(" NL ", at); return all.substr(at, e == std::string::npos ? std::string::npos : e - at);
 }
+// "Master Volume": its box says Sound, so the words the three names share go and the text can be read
+static std::string volumeName(int i) {
+    static int of = -1; static std::string out[3];
+    if (of == lang::now) return out[i];
+    of = lang::now; std::vector<std::string> w[3];
+    for (int k = 0; k < 3; k++) { std::string s = optPart(spr::kOptionsText[6], k); size_t at = 0; while (at < s.size()) { size_t e = s.find(' ', at); if (e == std::string::npos) e = s.size(); w[k].push_back(s.substr(at, e - at)); at = e + 1; } }
+    size_t tail = 0;                                     // or the end of a compound (Musiklautstärke)
+    { const std::string &a = w[0].back(), &b = w[1].back(), &d = w[2].back(); while (tail < a.size() && tail < b.size() && tail < d.size() && a[a.size() - 1 - tail] == b[b.size() - 1 - tail] && a[a.size() - 1 - tail] == d[d.size() - 1 - tail]) tail++; }
+    for (int k = 0; k < 3; k++) {
+        out[k].clear();
+        for (auto& x : w[k]) { int in = 0; for (auto& o : w) in += std::find(o.begin(), o.end(), x) != o.end(); if (in == 1) out[k] += (out[k].empty() ? "" : " ") + x; }
+        if (out[k].empty()) out[k] = w[k][0];
+        if (tail >= 6 && w[k].size() == 1) out[k].resize(out[k].size() - tail);
+        if (textWidth(F_DESC, out[k].c_str()) > kSlX - 171 && out[k].find(' ') != std::string::npos) out[k] = w[k][0];
+        out[k][0] = (char)std::toupper((unsigned char)out[k][0]);
+    }
+    return out[i];
+}
 void optHighlight(int k, float z, float a) {             // renderControllerUi: (0.7, 0.9, 1, 0.25) additive on the hitbox
     float x0, y0, x1, y1; optBox(k, x0, y0, x1, y1);
     additive(true); C2D_DrawRectSolid(x0, y0, z, x1 - x0, y1 - y0, C(179, 230, 255, (u8)(64 * a))); additive(false);
@@ -276,8 +318,8 @@ void settingsBottom() {
     C2D_DrawImageAt(img(g_options, spr::opt::folder), 0, kOptY, z + 0.0002f, &at, 1, 1);
     setOutlineColor(C(0, 0, 0)); ui::setShadow(1, 0.25f);
     auto header = [&](const char* s, float cx, float y) { drawText(F_BOLD, s, cx, y, z + 0.0004f, withAlpha(kGold, a), 1, false); };
-    drawTextInkCentred(F_SMALL, spr::kOptionsText[1], 60, 32, z + 0.0004f, withAlpha(kGold, a), 1, false);   // HEADER_TEXT on the tab
-    if (st.fromMenu) drawTextInkCentred(F_SMALL, spr::kInputText[0], 163, 32, z + 0.0004f, withAlpha(C(191, 191, 191), a), 1, false);   // the other tab
+    { ui::Fit fit(F_SMALL, spr::kOptionsText[1], 90); drawTextInkCentred(F_SMALL, spr::kOptionsText[1], 60, 32, z + 0.0004f, withAlpha(kGold, a), 1, false); }   // HEADER_TEXT on the tab
+    if (st.fromMenu) { ui::Fit fit(F_SMALL, spr::kInputText[0], 86); drawTextInkCentred(F_SMALL, spr::kInputText[0], 163, 32, z + 0.0004f, withAlpha(C(191, 191, 191), a), 1, false); }   // the other tab
     header(spr::kOptionsText[2], 83, 66); header(spr::kOptionsText[5], 238, 66);              // Graphics, Sound
     header(spr::kOptionsText[8], 83, 145); header(spr::kOptionsText[12], 238, 145);           // Preferences, Miscellaneous
     ui::setShadow(0, 0); setOutlineColor(0);
@@ -294,9 +336,7 @@ void settingsBottom() {
     toggle(OPT_SHAKE, 23, optRowY(OPT_SHAKE)); optText(optPart(spr::kOptionsText[4], 2).c_str(), 34, optRowY(OPT_SHAKE), zw, kCream, a);
     for (int k = OPT_MASTER; k <= OPT_SOUND; k++) {      // Slider.render: the bar, the knob, the percent (green while held)
         const float y = optRowY(k);
-        std::string name = optPart(spr::kOptionsText[6], k - OPT_MASTER);   // "Master Volume": its box says Sound, so the word goes and the text can be read
-        if (size_t v = name.find(" Volume"); v != std::string::npos) name.resize(v);
-        optText(name.c_str(), 169, y, zw, kCream, a);
+        optText(volumeName(k - OPT_MASTER).c_str(), 169, y, zw, kCream, a, 0, kSlX - 4);
         C2D_DrawRectSolid(kSlX, y - 1, zw - 0.00005f, kSlW, 2, C(96, 118, 128, (u8)(255 * a)));   // port: the rail, too dark to see at this size
         C2D_DrawImageAt(img(g_options, spr::opt::slider_bg), kSlX, y - 3, zw, &at, kSlW / 60, 1);
         drawCentred(img(g_options, spr::opt::slider), kSlX + kSlW * optVolume(k) / 100.0f, y, zw + 0.00005f, 0, &at, 1, 1);
@@ -306,14 +346,17 @@ void settingsBottom() {
     // port: Disable Particle Effects stands under Graphics (the game has it with the preferences, five long lines), and
     // the two damage numbers' labels are short enough for a line each ("Display summed up damage in gold", "... blocked ...")
     toggle(OPT_NOFX, 23, optRowY(OPT_NOFX)); optWrap(spr::kOptionsText[21], 34, optRowY(OPT_NOFX), 120, zw, kCream, a);
-    toggle(OPT_SUM, 21, optRowY(OPT_SUM)); optText("Summed damage in gold", 31, optRowY(OPT_SUM), zw, kCream, a);
-    toggle(OPT_BLOCKED, 21, optRowY(OPT_BLOCKED)); optText("Blocked damage in blue", 31, optRowY(OPT_BLOCKED), zw, kCream, a);
+    toggle(OPT_SUM, 21, optRowY(OPT_SUM)); optText(tr("Summed damage in gold"), 31, optRowY(OPT_SUM), zw, kCream, a);
+    toggle(OPT_BLOCKED, 21, optRowY(OPT_BLOCKED)); optText(tr("Blocked damage in blue"), 31, optRowY(OPT_BLOCKED), zw, kCream, a);
     toggle(OPT_HANDCONF, 21, optRowY(OPT_HANDCONF)); optWrap(optPart(spr::kOptionsText[9], 2), 31, optRowY(OPT_HANDCONF), 125, zw, kCream, a, 11);
     toggle(OPT_FAST, 21, optRowY(OPT_FAST)); optText(spr::kOptionsText[10], 31, optRowY(OPT_FAST), zw, kCream, a);
-    std::string lang = std::string(spr::kOptionsText[13]) + " " + spr::kLanguageText[3];   // LANGUAGE_TEXT, the dropdown's English
-    optText(lang.c_str(), 169, 172, zw, kCream, a);
+    {   // LANGUAGE_TEXT and the dropdown's pick, sky blue where it can be changed
+        const char* t = spr::kOptionsText[13]; if (t[0] == '#') t += 2;              // (French's has a stray colour mark)
+        optText(t, 169, 172, zw, kCream, a);
+        optText(spr::kLanguageText[lang::kAll[lang::now].name], 173 + textWidth(F_DESC, t), 172, zw, st.fromMenu ? C(135, 206, 235) : kCream, a);
+    }
     // port: a dragged card's arrow locks onto the nearest enemy (on by default; off is the game's free aim)
-    toggle(OPT_AUTOAIM, 177, optRowY(OPT_AUTOAIM)); optWrap("Aim at nearest enemy", 187, optRowY(OPT_AUTOAIM), st.fromMenu ? 122 : 92, zw, kCream, a);
+    toggle(OPT_AUTOAIM, 177, optRowY(OPT_AUTOAIM)); optWrap(tr("Aim at nearest enemy"), 187, optRowY(OPT_AUTOAIM), st.fromMenu ? 122 : 92, zw, kCream, a);
     // AbandonRunButton at the tab (its label 15 px right of the art's centre in buttonLabelFont, gold), and
     // ExitGameButton's ribbon from the bottom-right corner (the label 50 px right of and 170 px under its centre,
     // losePowerFont, gold; Exit Game when there is no save); additive white at 0.2 over the focused or pressed one
@@ -332,9 +375,20 @@ void settingsBottom() {
         ribbon(OPT_ABANDON, spr::opt::abandon, 252, 35, 256, 34, spr::kAbandonRunText[0]);
         ribbon(OPT_EXIT, spr::opt::exit, 254, 190 + kOptY, 266, 230 + kOptY, st.saved ? spr::kOptionsText[16] : spr::kExitGameText[0], 0.92f);   // a little smaller: its curl clears Sound
     }
-    if (buttonsMode && !st.pop && st.focus < OPT_ABANDON) optHighlight(st.focus, z + 0.0008f, a);
+    if (buttonsMode && !st.pop && st.langPick < 0 && st.focus < OPT_ABANDON) optHighlight(st.focus, z + 0.0008f, a);
     returnButton(z + 0.0014f, spr::kSettingsScreenText[4], kOptRetDy);
     C2D_Flush(); C2D_ViewReset();                        // the popup stays where it is
+    if (st.langPick >= 0) {                              // the languages, the one on in gold
+        const float lz = 0.9976f, w = 2 * kLgW, h = kLgRows * kLgH;
+        C2D_DrawRectSolid(0, 0, lz, 320, 240, C(0, 0, 0, (u8)(150 * a)));
+        C2D_DrawRectSolid(kLgX - 7, kLgY - 7, lz + 0.00002f, w + 14, h + 14, C(200, 170, 90, (u8)(255 * a)));
+        C2D_DrawRectSolid(kLgX - 6, kLgY - 6, lz + 0.00004f, w + 12, h + 12, C(24, 32, 40, (u8)(255 * a)));
+        for (int i = 0; i < lang::kCount; i++) {
+            float x, y; langBox(i, x, y);
+            if (i == st.langPick) C2D_DrawRectSolid(x, y, lz + 0.00006f, kLgW, kLgH, C(179, 230, 255, (u8)(50 * a)));
+            drawText(F_BODY, spr::kLanguageText[lang::kAll[i].name], x + 8, std::floor(y + kLgH / 2 - inkMid(F_BODY, 'n') + 0.5f), lz + 0.00008f, withAlpha(i == lang::now ? kGold : kCream, a), 0, false);
+        }
+    }
     // ConfirmPopup: "Are you sure?" and the case's line (ABANDON_MID_RUN TEXT[2]; EXIT TEXT[1], or TEXT[3] without a
     // save), Yes / No
     if (st.popA > 0.01f) {

@@ -154,9 +154,9 @@ struct EventRoomUi : RoomUi {
         if (P().currentHealth <= 0) { dead = true; deadT = 0; }
     }
     void loseMaxHp(int n) { P().maxHealth = std::max(1, P().maxHealth - n); P().currentHealth = std::min(P().currentHealth, P().maxHealth); hitT = 1;
-                            nums.push_back({kImgCX, kImgCY - 10, -30, 1.2f, "-" + num(n) + " Max HP", kRed}); }
+                            nums.push_back({kImgCX, kImgCY - 10, -30, 1.2f, "-" + num(n) + " " + tr("Max HP"), kRed}); }
     void gainMaxHp(int n) { if (Screen::fullBelly()) return; P().maxHealth += n; P().currentHealth += n; healT = 1; s.healSfx();
-                            nums.push_back({kImgCX, kImgCY - 20, -40, 1.2f, "+" + num(n) + " Max HP", kGreen}); }
+                            nums.push_back({kImgCX, kImgCY - 20, -40, 1.2f, "+" + num(n) + " " + tr("Max HP"), kGreen}); }
     // ShowCardAndObtainEffect: the card into the master deck at once, shown in the middle, then down into the deck
     void obtainCard(const CardDef* d, int up = 0) {
         if (!d) return;
@@ -2111,7 +2111,7 @@ struct EventRoomUi : RoomUi {
         if (dead && deadT > 1) {
             float a = std::min(1.0f, (deadT - 1) * 2);
             shade(-10, 80, 420, 74, z + 0.2f, 0.75f * a);
-            drawText(F_BANNER, "Defeat", 200, 88, z + 0.21f, (kRed & 0x00FFFFFF) | ((u32)(255 * a) << 24), 1);
+            drawText(F_BANNER, tr("Defeat"), 200, 88, z + 0.21f, (kRed & 0x00FFFFFF) | ((u32)(255 * a) << 24), 1);
             drawText(F_BOLD, "A or tap: new run", 200, 126, z + 0.21f, (kCream & 0x00FFFFFF) | ((u32)(255 * a) << 24), 1);
         }
     }

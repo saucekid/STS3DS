@@ -1,6 +1,7 @@
 // The Watcher's cards' use(), following cards/purple/* (batch 1: the starters and the commons; batch 2: the uncommons
 // and rares, with their powers), her tokens (cards/tempCards) and the option cards (cards/optionCards). Numbers come from the card table; the stances, Scry and Mantra are
 // src/core/stance.cpp. VFXActions keep the original's order and durations; the effects are drawn by the UI.
+#include "core/lang.h"
 #include "core/unlocks.h"
 #include "content/content.h"
 #include "core/rewards.h"
@@ -343,7 +344,7 @@ struct ForeignInfluenceAction : Action {
             }
             for (const CardDef* d : got) offer.push_back(c.makeCard(d));
             c.choice = Combat::Choice(); c.choice.open = true; c.choice.from = offer; c.choice.need = 1;
-            c.choice.tip = "Choose a Card"; c.choice.canCancel = true;
+            c.choice.tip = tr("Choose a Card"); c.choice.canCancel = true;
             return;
         }
         std::vector<Card*> picks; if (!takePicks(c, picks)) return;
@@ -641,7 +642,7 @@ struct ChooseOneAction : Action {
     void update(Combat& c) override {
         if (!opened) {
             opened = true;
-            c.choice = Combat::Choice(); c.choice.open = true; c.choice.need = 1; c.choice.tip = "Choose a Card";
+            c.choice = Combat::Choice(); c.choice.open = true; c.choice.need = 1; c.choice.tip = tr("Choose a Card");
             for (const char* id : ids) c.choice.from.push_back(c.makeCard(findCardDef(id), up ? 1 : 0));
             return;
         }

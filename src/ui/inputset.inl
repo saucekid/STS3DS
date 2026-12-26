@@ -5,7 +5,7 @@
 float inA = 0; int inSel = 0, inWait = -1, inPress = -1; float inT = 0; bool inReset = false;
 static constexpr float kInY = 48, kInDY = 22, kInX = 16;
 static const char* inLabel(int i) {
-    static const char* const k[keymap::N] = {spr::kInputText[7], spr::kInputText[8], "Potions, deck and map", "Look at enemies / Options", "Inspect a card / Previous", "Next / View upgrade", "Proceed / End Turn"};
+    const char* const k[keymap::N] = {spr::kInputText[7], spr::kInputText[8], tr("Potions, deck and map"), tr("Look at enemies / Options"), tr("Inspect a card / Previous"), tr("Next / View upgrade"), tr("Proceed / End Turn")};
     return k[i];
 }
 static float inRetDy() { return Screen::kOptRetDy - Screen::kOptY; }
@@ -46,12 +46,12 @@ void inTop(float z) {
     s.ribbon(spr::kMenuPanelsText[30], 40, z + 0.006f, a);
     if (inWait >= 0) {
         shadowedMid(F_BODY, inLabel(inWait), 200, 104, z + 0.006f, al(kGold, a), 1);
-        ringMid(F_LABEL, "Press a button", 200, 130, z + 0.006f, al(kCream, a * (0.65f + 0.35f * std::cos(inT * 4))), 1, kRingDark);
-        shadowedMid(F_BODY, "Touch the screen to leave it as it is.", 200, 158, z + 0.006f, al(C(170, 176, 182), a), 1);
+        ringMid(F_LABEL, tr("Press a button"), 200, 130, z + 0.006f, al(kCream, a * (0.65f + 0.35f * std::cos(inT * 4))), 1, kRingDark);
+        shadowedMid(F_BODY, tr("Touch the screen to leave it as it is."), 200, 158, z + 0.006f, al(C(170, 176, 182), a), 1);
     } else {
-        ringMid(F_REG, "Pick an action, then press the button for it.", 200, 118, z + 0.006f, al(kCream, a), 1, kRingDark);
-        shadowedMid(F_BODY, "The two buttons trade places.", 200, 142, z + 0.006f, al(C(170, 176, 182), a), 1);
-        const char* st = "opens the settings during a run."; const float w = 36 + textWidth(F_BODY, st), x = std::floor(200 - w / 2);
+        ringMid(F_REG, tr("Pick an action, then press the button for it."), 200, 118, z + 0.006f, al(kCream, a), 1, kRingDark);
+        shadowedMid(F_BODY, tr("The two buttons trade places."), 200, 142, z + 0.006f, al(C(170, 176, 182), a), 1);
+        const char* st = tr("opens the settings during a run."); const float w = 36 + textWidth(F_BODY, st), x = std::floor(200 - w / 2);
         startPill(x, 166, z + 0.006f, a); shadowedMid(F_BODY, st, x + 36, 166, z + 0.006f, al(C(170, 176, 182), a));
     }
 }
@@ -61,11 +61,11 @@ void inBottom(float z) {
     C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
     C2D_DrawImageAt(img(g_options, spr::opt::input_folder), 0, 0, z + 0.001f, &t, 1, 1);
     ui::setOutlineColor(C(0, 0, 0)); ui::setShadow(1, 0.25f);
-    drawTextInkCentred(F_SMALL, spr::kInputText[1], 57, 10, z + 0.003f, al(C(191, 191, 191), a), 1, false);
-    drawTextInkCentred(F_SMALL, spr::kInputText[0], 163, 10, z + 0.003f, al(kGold, a), 1, false);
+    { ui::Fit fit(F_SMALL, spr::kInputText[1], 90); drawTextInkCentred(F_SMALL, spr::kInputText[1], 57, 10, z + 0.003f, al(C(191, 191, 191), a), 1, false); }
+    { ui::Fit fit(F_SMALL, spr::kInputText[0], 86); drawTextInkCentred(F_SMALL, spr::kInputText[0], 163, 10, z + 0.003f, al(kGold, a), 1, false); }
     ui::setOutlineColor(0); ui::setShadow(0, 0);
     shadowedMid(F_BODY, spr::kInputText[3], kInX + 10, 39, z + 0.003f, al(kGold, a));       // RemapInputElementHeader
-    shadowedMid(F_BODY, "Button", 276, 39, z + 0.003f, al(kGold, a), 1);
+    shadowedMid(F_BODY, tr("Button"), 276, 39, z + 0.003f, al(kGold, a), 1);
     for (int i = 0; i < keymap::N; i++) {
         const float y = kInY + i * kInDY, my = y + 10; const bool w = i == inWait, hot = inPress == i || (s.buttonsMode && i == inSel);
         C2D_ImageTint c; C2D_PlainImageTint(&c, w ? C(141, 68, 50, (u8)(255 * a)) : hot ? C(255, 255, 255, (u8)(63 * a)) : C(35, 14, 15, (u8)(255 * a)), 1);

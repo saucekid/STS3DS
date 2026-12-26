@@ -219,7 +219,7 @@ void charSelBottom(float z) {
         ringText(F_BOLD, spr::kCharOptionText[0], 28, 113, z + 0.006f, al(kGold, ta), 0, kRingDark);   // tipHeaderFont
         ui::drawWrapped(F_SMALL, why, 28, 130, 264, z + 0.006f, al(kCream, ta), 0, false);
     } else if (!csPicked) {
-        shadowedMid(F_BODY, "Tap a character", 160, 124, z + 0.004f, al(C(160, 160, 160), a), 1);
+        shadowedMid(F_BODY, tr("Tap a character"), 160, 124, z + 0.004f, al(C(160, 160, 160), a), 1);
     } else {                                                             // renderAscensionMode, renderSeedSettings
         const float kSeedY = seedY();
         if (ascOpen()) {
@@ -436,7 +436,7 @@ void stRecent(int cls, float x1, float y, float z, float a) {   // the last ten,
         C2D_DrawRectSolid(bx - 1, y - 6, z, 12, 12, C(0, 0, 0, (u8)(180 * a)));
         stPair(bx, y - 5, 10, 10, z + 0.0001f, a, r.victory ? C(142, 222, 104) : C(214, 92, 80), r.victory ? C(84, 160, 60) : C(150, 48, 44));
     }
-    if (i) shadowedMid(F_DESC, "Recent Runs", x1 - i * 13.0f - 4, y, z, al(C(166, 172, 178), a), 2);
+    if (i) shadowedMid(F_DESC, tr("Recent Runs"), x1 - i * 13.0f - 4, y, z, al(C(166, 172, 178), a), 2);
 }
 void achTop(float z, float a) {                           // the picked achievement, its tip at the top screen's size
     const auto& it = spr::kAchItems[achSel];
@@ -535,7 +535,8 @@ void statsBottom(float z) {
         C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
         C2D_DrawImageAtRotated(img(g_charsel, spr::charsel::ironclad + c), 28, y + h / 2, z2 + 0.001f, 0, &t, 0.46f, 0.46f);
         shadowedMid(F_BODY, stripY(spr::kStatsScreenNames[2 + c]).c_str(), 49, y + 11, z2 + 0.001f, al(stColor(c), a));
-        shadowedMid(F_DESC, (w + l ? std::to_string(w) + " won, " + std::to_string(l) + " lost" : "No runs yet").c_str(), 262, y + 11, z2 + 0.001f, al(C(166, 172, 178), a), 2);
+        char rec[64]; std::snprintf(rec, sizeof rec, w + l ? tr("%d won, %d lost") : tr("No runs yet"), w, l);
+        shadowedMid(F_DESC, rec, 262, y + 11, z2 + 0.001f, al(C(166, 172, 178), a), 2);
         stBarOf(49, y + 20, 213, z2 + 0.001f, a, w, l, stGrow());
         shadowedMid(F_BOLD, stRate(w, l).c_str(), 304, y + h / 2, z2 + 0.001f, al(w + l ? kCream : C(166, 172, 178), a), 2);
     } else {                                                // info2, a line a row

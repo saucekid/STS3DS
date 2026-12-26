@@ -123,7 +123,7 @@
           }
           soft(false); }
         if (goldText.on) {
-            char b[32]; std::snprintf(b, sizeof b, "+ %d Gold", goldText.n);
+            char b[48]; std::snprintf(b, sizeof b, "+ %d%s", goldText.n, tr(" Gold"));
             drawText(F_BOLD, b, gx(goldText.x), gy(goldText.y) - 7, 0.762f, C(255, 215, 0, (u8)(255 * std::max(0.0f, std::min(1.0f, goldText.fade)))), 1);
         }
     }

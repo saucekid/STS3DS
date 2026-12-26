@@ -648,7 +648,7 @@ struct ShopRoomUi : RoomUi {
         if (can) { C2D_ImageTint t; C2D_PlainImageTint(&t, (kGold & 0x00FFFFFF) | ((u32)(255 * ga) << 24), 1); C2D_DrawImageAt(img(g_sheet, spr::ui_confirm_outline), x, y, z + 0.0002f, &t, 1, 1); }
         C2D_ImageTint d; C2D_PlainImageTint(&d, C(70, 70, 70), can ? 0 : 0.55f);
         C2D_DrawImageAt(img(g_sheet, spr::ui_confirm), x, y, z + 0.0004f, &d, 1, 1);
-        drawTextInkCentred(F_BOLD, "Buy", 320 - 120 * k + buyX, Screen::kConfY0 + 71 * k, z + 0.0006f, !can ? C(150, 145, 135) : buyPress ? C(191, 191, 191) : C(255, 237, 167));
+        drawTextInkCentred(F_BOLD, tr("Buy"), 320 - 120 * k + buyX, Screen::kConfY0 + 71 * k, z + 0.0006f, !can ? C(150, 145, 135) : buyPress ? C(191, 191, 191) : C(255, 237, 167));
     }
     // ShopScreen.render on the touch screen: the rug, the cards and prices, the sale tag, relics, potions, the
     // removal service, the hand, then Leave and Buy
@@ -858,7 +858,7 @@ struct ShopRoomUi : RoomUi {
         float a = std::min(1.0f, std::max(0.0f, (t - 0.4f) / 0.4f));
         C2D_ImageTint it; C2D_AlphaImageTint(&it, a);
         C2D_Image bi = img(g_sheet, spr::btn_a);
-        const char* lb = "Shop";
+        const char* lb = tr("Shop");
         float tw = textWidth(F_BODY, lb), w = bi.subtex->width + 3 + tw, ix = bx(kHbX) - w / 2, iy = 214;
         C2D_DrawImageAt(bi, ix, iy - bi.subtex->height / 2.0f, 0.05f, &it, 1, 1);
         drawText(F_BODY, lb, ix + bi.subtex->width + 3, std::floor(iy - ui::inkMid(F_BODY, 'S') + 0.5f), 0.05f, (kCream & 0x00FFFFFF) | ((u32)(255 * a) << 24), 0);

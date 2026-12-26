@@ -8,7 +8,7 @@ FROZEN = getattr(sys, "frozen", False)
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = sys._MEIPASS if FROZEN else os.environ.get("STS3DS_KIT", os.path.join(HERE, "..", "..", "build", "kit"))
 JAR, NEED = "desktop-1.0.jar", 1500 << 20            # the work folder's most, with room to spare
-FILES = 2184                                         # what the packer leaves in romfs, for the progress bar
+FILES = 2213                                         # what the packer leaves in romfs, for the progress bar
 
 WORK = [""]
 

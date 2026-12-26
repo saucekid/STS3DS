@@ -1,3 +1,4 @@
+#include "core/lang.h"
 #include "core/potion.h"
 #include "core/mods.h"
 #include <algorithm>
@@ -134,7 +135,7 @@ struct DiscoveryAction : Action {
             }
             for (const CardDef* d : got) offer.push_back(c.makeCard(d));
             c.choice = Combat::Choice(); c.choice.open = true; c.choice.from = offer; c.choice.need = 1;
-            c.choice.tip = "Choose a Card";                                       // CardRewardScreen.TEXT[1]
+            c.choice.tip = tr("Choose a Card");                                       // CardRewardScreen.TEXT[1]
             c.choice.canCancel = !colorless && !anyType;                          // customCombatOpen(.., skippable: a type)
             return;
         }
@@ -173,7 +174,7 @@ struct DiscardToHandAction : Action {
         if ((int)c.discardPile.size() <= amount) { std::vector<Card*> all = c.discardPile; for (Card* k : all) take(c, k); return; }
         c.choice = Combat::Choice(); c.choice.open = true; c.choice.from = c.discardPile; c.choice.need = amount;
         // BetterToHandAction's TEXT: "Choose a Card to Put into Your Hand." / "Choose " n " Cards to Put into Your Hand."
-        c.choice.tip = amount == 1 ? "Choose a Card to Put into Your Hand." : "Choose " + std::to_string(amount) + " Cards to Put into Your Hand.";
+        c.choice.tip = amount == 1 ? std::string(tr("Choose a Card to Put into Your Hand.")) : tr("Choose ") + std::to_string(amount) + tr(" Cards to Put into Your Hand.");
         opened = true; isDone = false;
     }
 };

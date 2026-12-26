@@ -19,7 +19,7 @@ _pool, _jobs = ThreadPoolExecutor(8), []
 # same picture and places as ETC1A4, a quarter of the size. Not the fonts and the acts' rooms, which keep their own there.
 def convert(args, cwd):
     out = args[args.index("-o") + 1].replace("\\", "/"); at = out.rfind("/romfs/")
-    if at < 0 or os.path.basename(out) in ("fonts.t3x", "scene.t3x", "city.t3x", "beyond.t3x", "sprites.t3x"):
+    if at < 0 or os.path.basename(out).startswith("fonts") or os.path.basename(out) in ("scene.t3x", "city.t3x", "beyond.t3x", "sprites.t3x"):
         subprocess.check_call(args, cwd=cwd); return
     low = out[:at] + "/romfs/low/" + out[at + 7:]; png = out[:at] + "/build/low/" + out[at + 7:-4].replace("/", "_") + ".png"
     os.makedirs(os.path.dirname(low), exist_ok=True); os.makedirs(os.path.dirname(png), exist_ok=True)
@@ -46,7 +46,7 @@ def tex3ds(args, cwd=None):
     # drawn straight, unsmoothed. (tex3ds 2.3's short -b is broken.)
     if "-i" in args:
         sheet = args[args.index("-i") + 1].replace("\\", "/")
-        if os.path.basename(sheet) not in ("map.t3s", "mapbg.t3s", "fonts.t3s") and "/cards" not in sheet: args = args + ["--border", "transparent"]
+        if os.path.basename(sheet) not in ("map.t3s", "mapbg.t3s") and not os.path.basename(sheet).startswith("fonts") and "/cards" not in sheet: args = args + ["--border", "transparent"]
     _jobs.append(_pool.submit(convert, args, cwd))
 def tex3ds_wait():
     for j in _jobs: j.result()
@@ -429,14 +429,17 @@ def main(assets, romfs, build, header):
         bleed(im).save(os.path.join(build, "sh_" + key + ".png")); sh_names.append(key); sh_boxes.append(box)
     npc = os.path.join(assets, "images", "npcs")
     def sc(im, k): return im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
-    rug = Image.open(os.path.join(npc, "rug", "eng.png")).convert("RGBA")
-    sh_add("rug", sc(rug, 400 / 1920), (0, 0, rug.width, rug.height))
+    def rug_art(lang): return sc(Image.open(os.path.join(npc, "rug", lang + ".png")).convert("RGBA"), 400 / 1920)
+    def sign_art(key, d, lang):                                # each language's, cut as the English one
+        im, en = (Image.open(os.path.join(npc, d, l + ".png")).convert("RGBA") for l in (lang, "eng")); bx = en.getbbox()
+        return sc(im.crop(bx), 0.3 if key == "saleTag" else 0.42), bx
+    SIGNS = (("purge", "purge"), ("soldOut", "sold_out"), ("saleTag", "sale_tag"))
+    sh_add("rug", rug_art("eng"), (0, 0, 1920, 1136))
     mo = Image.open(os.path.join(npc, "merchantObjects.png")).convert("RGBA"); bx = mo.getbbox(); mc = mo.crop(bx)
     sh_add("floorRug", sc(mc, 0.26), bx); sh_add("floorRugL", sc(mc, 0.82), bx)
     hd = Image.open(os.path.join(npc, "merchantHand.png")).convert("RGBA"); bx = hd.getbbox(); hc = hd.crop(bx)
     sh_add("hand", sc(hc, 400 / 1920), bx)
-    for key, f in (("purge", "purge/eng.png"), ("soldOut", "sold_out/eng.png"), ("saleTag", "sale_tag/eng.png")):
-        im = Image.open(os.path.join(npc, f)).convert("RGBA"); bx = im.getbbox(); sh_add(key, sc(im.crop(bx), 0.3 if key == "saleTag" else 0.42), bx)
+    for key, d in SIGNS: sh_add(key, *sign_art(key, d, "eng"))
     bb = Image.open(os.path.join(assets, "images", "ui", "dialog", "speechBubble3.png")).convert("RGBA"); bx = bb.getbbox()
     sh_add("bubble", sc(bb.crop(bx), 0.5), bx)
     # --- event sheet (GenericEventDialog / LargeDialogOptionButton / EventBgParticle / TouchPickupGold): the dialog's
@@ -569,6 +572,12 @@ def main(assets, romfs, build, header):
     op_add("exit", shrink_clean(ex, (round(ex.width * OPK), round(ex.height * OPK))))
     with open(os.path.join(build, "options.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("op_%s.png" % k for k in op_names) + "\n")
     with open(os.path.join(build, "shop.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("sh_%s.png" % k for k in sh_names) + "\n")
+    # ShopScreen, OnSaleTag: the languages with signs of their own, the same sheet with those
+    SIGN_LANGS = ("deu", "fra", "ita", "rus", "ukr")
+    for lang in SIGN_LANGS:
+        own = {"rug": rug_art(lang), **{key: sign_art(key, d, lang)[0] for key, d in SIGNS}}
+        for key, im in own.items(): bleed(im).save(os.path.join(build, "sh_%s_%s.png" % (key, lang)))
+        with open(os.path.join(build, "shop_%s.t3s" % lang), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("sh_%s%s.png" % (k, "_" + lang if k in own else "") for k in sh_names) + "\n")
     with open(os.path.join(build, "treasure.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("tr_%s.png" % k for k in tr_names) + "\n")
     with open(os.path.join(build, "camp.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("camp_%s.png" % k for k, _, _ in camp_layers) + "\n")
     # --- city sheet: TheCityScene's layers. renderAtlasRegionIf places a region by its offset from the screen's foot
@@ -1047,10 +1056,17 @@ def main(assets, romfs, build, header):
         add("led_block_%s" % k, tinted(scaled(f, 16 if k != "b" else 4, 16), (0.6, 0.93, 0.98), 1))
     add("ui_reticle", scaled("combat/reticleCorner.png", 9, 9))
     # --- the game's fonts, baked at the sizes drawn (tools/bake_fonts.py): romfs/gfx/fonts.{t3x,bin}
-    import bake_fonts
-    font_names = bake_fonts.bake(assets, build, os.path.join(romfs, "gfx"))
-    with open(os.path.join(build, "fonts.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join(n + ".png" for n in font_names) + "\n")
-    tex3ds([TEX3DS, "-i", os.path.abspath(os.path.join(build, "fonts.t3s")), "-o", os.path.abspath(os.path.join(romfs, "gfx", "fonts.t3x"))], cwd=build)
+    # a set for each script the languages are written in, only one of them loaded (the letters are alpha alone)
+    import bake_fonts, lang_text
+    texts = lang_text.Texts(assets)
+    for which, langs in bake_fonts.SETS.items():
+        font_names = bake_fonts.bake(assets, build, os.path.join(romfs, "gfx"), which, set().union(*(lang_text.letters(texts, l) for l in langs)))
+        # more letters than one texture holds: the large faces in a second sheet (src/ui/font.cpp: F_BIG, F_BANNER, F_REG, F_LABEL)
+        big = [n for n in font_names if which and n.split("_")[-1] in ("big", "banner", "reg", "label")]
+        for sheet, part in (("fonts" + which, [n for n in font_names if n not in big]), ("fonts%s_big" % which, big)):
+            if not part: continue
+            with open(os.path.join(build, sheet + ".t3s"), "w") as f: f.write("--atlas -f %s -z auto\n" % ("a8" if which else "rgba") + "\n".join(n + ".png" for n in part) + "\n")
+            tex3ds([TEX3DS, "-i", os.path.abspath(os.path.join(build, sheet + ".t3s")), "-o", os.path.abspath(os.path.join(romfs, "gfx", sheet + ".t3x"))], cwd=build)
     # --- t3s files and conversion
     with open(os.path.join(build, "scene.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("scene_%s.png" % k for k, _, _ in scene_layers) + "\n")
     with open(os.path.join(build, "sprites.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join(n + ".png" for n in names) + "\n")
@@ -1131,7 +1147,7 @@ def main(assets, romfs, build, header):
         tex3ds([TEX3DS, "-i", os.path.abspath(os.path.join(build, "potbig", "%02d.t3s" % i)), "-o", os.path.abspath(os.path.join(romfs, "potions", "%02d.t3x" % i))], cwd=os.path.join(build, "potbig"))
     with open(os.path.join(build, "relics.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join(rs) + "\n")
     with open(os.path.join(build, "relics_l.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join(rl) + "\n")
-    for sheet in ("scene", "sprites", "map", "mapbg", "relics", "relics_l", "camp", "ghost", "orbs", "ach", "treasure", "shop", "event", "options", "city", "beyond"):
+    for sheet in ("scene", "sprites", "map", "mapbg", "relics", "relics_l", "camp", "ghost", "orbs", "ach", "treasure", "shop", *("shop_" + l for l in SIGN_LANGS), "event", "options", "city", "beyond"):
         tex3ds([TEX3DS, "-i", os.path.abspath(os.path.join(build, sheet + ".t3s")), "-o", os.path.abspath(os.path.join(romfs, "gfx", sheet + ".t3x"))], cwd=build)
     # --- title sheets (TitleBackground, the main menu and the save slots): the title atlas's layers at the top screen's
     # scale (1920 -> 400), each on its original canvas, cropped to its ink with (x, y from the canvas top) and the
@@ -1395,7 +1411,11 @@ def main(assets, romfs, build, header):
     with open(os.path.join(build, "potions.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("%s.png" % k for k in pot_names) + "\n")
     for sheet in ["title", "clouds", "ftue", "eventbg", "powers", "powbig", "potions", "charsel", "ending", "door", "history", "modes", "panelbg"] + cut_sheets:
         tex3ds([TEX3DS, "-i", os.path.abspath(os.path.join(build, sheet + ".t3s")), "-o", os.path.abspath(os.path.join(romfs, "gfx", sheet + ".t3x"))], cwd=build)
-    with open(header, "w") as f:
+    # Everything below again for each language: its text goes to romfs/lang (tools/lang_text.py), the header keeps English
+    kw_rows = texts.most_keywords()
+    def write_header(f, lang):
+        eng = lambda name: texts.load("eng", name)
+        loc = lambda name: texts.load(lang, name)
         f.write("// GENERATED by tools/pack_proto.py: indices into gfx/sprites.t3x (same order as the sheet).\n#pragma once\nnamespace spr {\nenum {\n")
         for i, n in enumerate(names): f.write("    %s = %d,\n" % (n.replace("-", "_"), i))
         f.write("    COUNT = %d\n};\n" % len(names))
@@ -1420,14 +1440,14 @@ def main(assets, romfs, build, header):
         f.write("inline constexpr short kOffset[][2] = {" + ", ".join("{%d, %d}" % (x, y) for _, x, y in door_layers) + "};   // on the 400 x 250 canvas\n}\n")
         f.write("inline constexpr const char* kRedPowerIcon[%d] = {%s};   // small at kPowExtra + i\ninline constexpr int kMainPowers = %d;\n"
                 % (len(RED_POWER_ICONS), ", ".join(json.dumps(x) for x in RED_POWER_ICONS), len(POWER_ICONS)))
-        tut = json.load(open(os.path.join(assets, "localization", "eng", "tutorials.json"), encoding="utf8"))
+        tut = loc("tutorials")
         for cname, key in (("MainTut", "Main Tutorial"), ("FtueTips", "FTUE Tips"), ("PlayerTips", "Player Tips"), ("ShuffleTip", "Shuffle Tip"),
                            ("RelicTip", "Relic Tip"), ("PotionTip", "Potion Tip"), ("RewardsTip", "Rewards Tip"), ("RandomTips", "Random Tips")):
             for part in ("TEXT", "LABEL"):
                 tx = tut[key].get(part, []) or [""]
                 f.write("inline constexpr const char* kTut%s%s[%d] = {%s};\n" % (cname, part.capitalize(), len(tx), ", ".join(json.dumps(t) for t in tx)))
-        ttl = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))
-        ach = json.load(open(os.path.join(assets, "localization", "eng", "achievements.json"), encoding="utf8"))
+        ttl = loc("ui")
+        ach = loc("achievements")
         for cname, key in (("kCardLibText", "CardLibraryScreen"), ("kSortText", "CardLibSortHeader"), ("kRelicViewText", "RelicViewScreen"), ("kPotionViewText", "PotionViewScreen"),
                            ("kMenuPanelsText", "MenuPanels"), ("kSingleCardViewText", "SingleCardViewPopup"),
                            ("kRunHistoryText", "RunHistoryScreen"), ("kRunPathText", "RunHistoryPathNodes"), ("kMixedCombatNames", "RunHistoryMonsterNames")):
@@ -1442,13 +1462,13 @@ def main(assets, romfs, build, header):
         for cname, key, part in (("kCharStatText", "CharStat", "TEXT"), ("kStatsScreenNames", "StatsScreen", "NAMES"), ("kStatsScreenText", "StatsScreen", "TEXT")):
             tx = ach[key][part]
             f.write("inline constexpr const char* %s[%d] = {%s};\n" % (cname, len(tx), ", ".join(json.dumps(t) for t in tx)))
-        chj = json.load(open(os.path.join(assets, "localization", "eng", "characters.json"), encoding="utf8"))
+        chj = loc("characters")
         f.write("inline constexpr const char* kIroncladName = %s;\ninline constexpr const char* kIroncladFlavor = %s;\n" % (json.dumps(chj["Ironclad"]["NAMES"][0]), json.dumps(chj["Ironclad"]["TEXT"][0])))
         # every character's name and flavour (characters.json, PlayerClass order) and AbstractPlayer's titles (getTitle: TEXT[1 + class])
         cls_keys = ("Ironclad", "Silent", "Defect", "Watcher")
         f.write("inline constexpr const char* kCharName[4] = {%s};\n" % ", ".join(json.dumps(chj[k]["NAMES"][0]) for k in cls_keys))
         f.write("inline constexpr const char* kCharFlavor[4] = {%s};\n" % ", ".join(json.dumps(chj[k]["TEXT"][0]) for k in cls_keys))
-        apt = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["AbstractPlayer"]["TEXT"]
+        apt = loc("ui")["AbstractPlayer"]["TEXT"]
         f.write("inline constexpr const char* kPlayerText[%d] = {%s};\n" % (len(apt), ", ".join(json.dumps(t) for t in apt)))
         for cname, key in (("kMainMenuText", "MainMenuScreen"), ("kMenuButtonText", "MenuButton"), ("kSaveSlotText", "SaveSlot"),
                            ("kSaveSlotScreenText", "SaveSlotScreen"), ("kRenameText", "RenamePanel"), ("kDeletePopupText", "DeletePopup"),
@@ -1461,8 +1481,8 @@ def main(assets, romfs, build, header):
                            ("kCustomText", "CustomModeScreen"), ("kDailyText", "DailyScreen"), ("kTopPanelText", "TopPanel")):
             tx = ttl[key]["TEXT"]
             f.write("inline constexpr const char* %s[%d] = {%s};\n" % (cname, len(tx), ", ".join(json.dumps(t) for t in tx)))
-        rmj = json.load(open(os.path.join(assets, "localization", "eng", "run_mods.json"), encoding="utf8"))
-        blj = json.load(open(os.path.join(assets, "localization", "eng", "blights.json"), encoding="utf8"))
+        rmj = loc("run_mods")
+        blj = loc("blights")
         f.write("struct RunModText { const char* id; const char* name; const char* desc; };   // icons: gfx/modes.t3x, 2i small and 2i + 1 large\n")
         f.write("inline constexpr RunModText kRunMods[%d] = {\n%s};\n" % (len(RUN_MODS), "".join("    {%s, %s, %s},\n" % (json.dumps(k), json.dumps(rmj[k]["NAME"]), json.dumps(rmj[k]["DESCRIPTION"])) for k, _ in RUN_MODS)))
         f.write("struct BlightText { const char* id; const char* name; const char* desc[4]; };   // icons: kBlightIcon + 3i small, outline, large\n")
@@ -1470,7 +1490,7 @@ def main(assets, romfs, build, header):
         f.write("inline constexpr BlightText kBlights[%d] = {\n%s};\n" % (len(BLIGHTS), "".join("    {%s, %s, {%s}},\n" % (json.dumps(k), json.dumps(blj[k]["NAME"]), ", ".join(json.dumps(t) for t in (blj[k]["DESCRIPTION"] + [""] * 4)[:4])) for k, _ in BLIGHTS)))
         # CreditsScreen: its sections in the order it adds them (a PC build: no PORTING, PUBLISHING, KAKEHASHI), each a
         # header then its names
-        crj = json.load(open(os.path.join(assets, "localization", "eng", "credits.json"), encoding="utf8"))
+        crj = loc("credits")
         cr_order = ["DEV", "OPS", "SOUND", "VOICE", "PORTRAITS", "ILLUSTRATION", "ANIMATION"] + ["LOC_" + x for x in
                     "ZHS ZHT DEU DUT EPO FIN FRA GRE IND ITA JPN KOR NOR POL PTB RUS SPA SRB THA TUR UKR VIE ADDITIONAL".split()] + ["TEST", "SPECIAL"]
         cr_lines = []
@@ -1484,13 +1504,13 @@ def main(assets, romfs, build, header):
         f.write("inline constexpr const char* kCreditsScreenText[%d] = {%s};\n" % (len(tx), ", ".join(json.dumps(t) for t in tx)))
         f.write("namespace ghost {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, k in enumerate(ghost_names)) + "};\n}\n")
         f.write("namespace orbs {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, k in enumerate(orb_names)) + "};\n}\n")
-        pt = json.load(open(os.path.join(assets, "localization", "eng", "tutorials.json"), encoding="utf8"))["Player Tips"]["TEXT"]
+        pt = loc("tutorials")["Player Tips"]["TEXT"]
         f.write("inline constexpr const char* kPlayerTips[%d] = {%s};   // AbstractPlayer.MSG (ThoughtBubbles)\n" % (len(pt), ", ".join(json.dumps(x) for x in pt)))
-        stj = json.load(open(os.path.join(assets, "localization", "eng", "stances.json"), encoding="utf8"))   # StanceStrings: NAME, DESCRIPTION[0]
+        stj = loc("stances")   # StanceStrings: NAME, DESCRIPTION[0]
         stk = ("Neutral", "Wrath", "Calm", "Divinity")
         f.write("inline constexpr const char* kStanceName[4] = {%s};\n" % ", ".join(json.dumps(stj.get(k, {}).get("NAME", "")) for k in stk))
         f.write("inline constexpr const char* kStanceDesc[4] = {%s};\n" % ", ".join(json.dumps((stj.get(k, {}).get("DESCRIPTION") or [""])[0]) for k in stk))
-        bt = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["BetterToHandAction"]["TEXT"]
+        bt = loc("ui")["BetterToHandAction"]["TEXT"]
         f.write("inline constexpr const char* kBetterToHandText[%d] = {%s};\n" % (len(bt), ", ".join(json.dumps(x) for x in bt)))
         f.write("namespace camp {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, (k, _, _) in enumerate(camp_layers)) + "};\n")
         f.write("inline constexpr short kOffset[][2] = {" + ", ".join("{%d, %d}" % (x, y) for _, x, y in camp_layers) + "};\n}\n")
@@ -1498,22 +1518,22 @@ def main(assets, romfs, build, header):
         f.write("inline constexpr short kOffset[][2] = {" + ", ".join("{%d, %d}" % (x, y) for _, x, y in city_layers) + "};\n}\n")
         f.write("namespace beyond {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, (k, _, _) in enumerate(beyond_layers)) + "};\n")
         f.write("inline constexpr short kOffset[][2] = {" + ", ".join("{%d, %d}" % (x, y) for _, x, y in beyond_layers) + "};\n}\n")
-        cj = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))
+        cj = loc("ui")
         for key, nm in (("CampfireUI", "kCampfireText"), ("Rest Option", "kRestOptionText"), ("Smith Option", "kSmithOptionText"),
                         ("CampfireSmithEffect", "kSmithEffectText"), ("Lift Option", "kLiftOptionText"), ("Toke Option", "kTokeOptionText"),
                         ("Dig Option", "kDigOptionText"), ("CampfireTokeEffect", "kTokeEffectText"), ("CampfireSleepEffect", "kSleepEffectText"), ("Recall Option", "kRecallOptionText")):
             t = cj[key]["TEXT"]; f.write("inline constexpr const char* %s[%d] = {%s};\n" % (nm, len(t), ", ".join(json.dumps(x) for x in t)))
         f.write("namespace shop {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, k in enumerate(sh_names)) + "};\n")
         f.write("inline constexpr short kBox[][4] = {" + ", ".join("{%d, %d, %d, %d}" % b for b in sh_boxes) + "};   // the crop on its source canvas (x0, y0 down, x1, y1)\n}\n")
-        chj = json.load(open(os.path.join(assets, "localization", "eng", "characters.json"), encoding="utf8"))
+        chj = loc("characters")
         for key, sub, nm in (("Merchant", "NAMES", "kMerchantNames"), ("Merchant", "TEXT", "kMerchantText"), ("Merchant", "OPTIONS", "kMerchantEndingText"), ("Shop Screen", "NAMES", "kShopNames"), ("Shop Screen", "TEXT", "kShopText")):
             t = chj[key][sub]; f.write("inline constexpr const char* %s[%d] = {%s};\n" % (nm, len(t), ", ".join(json.dumps(x) for x in t)))
-        tj = json.load(open(os.path.join(assets, "localization", "eng", "tutorials.json"), encoding="utf8"))["Shop Tip"]
+        tj = loc("tutorials")["Shop Tip"]
         f.write("inline constexpr const char* kShopTip[2] = {%s};\ninline constexpr const char* kShopTipLabel = %s;\n" % (", ".join(json.dumps(x) for x in tj["TEXT"]), json.dumps(tj["LABEL"][0])))
-        f.write("inline constexpr const char* kShopRoomText = %s;\n" % json.dumps(json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["ShopRoom"]["TEXT"][0]))
+        f.write("inline constexpr const char* kShopRoomText = %s;\n" % json.dumps(loc("ui")["ShopRoom"]["TEXT"][0]))
         f.write("namespace ev {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, k in enumerate(ev_names)) + "};\n")
         f.write("inline constexpr int kImg = %d;   // the event picture's size on the top screen (600 px in the game)\n}\n" % EV_IMG)
-        ej = json.load(open(os.path.join(assets, "localization", "eng", "events.json"), encoding="utf8"))
+        ej = loc("events")
         f.write("struct EventText { const char* key; const char* name; const char* const* desc; int nDesc; const char* const* opt; int nOpt; };\n")
         rows = []
         for i, (k, e) in enumerate(ej.items()):
@@ -1529,19 +1549,19 @@ def main(assets, romfs, build, header):
         nr = chj["Neow Reward"]
         f.write("inline constexpr const char* kNeowReward[%d] = {%s};\n" % (len(nr["TEXT"]), ", ".join(json.dumps(x) for x in nr["TEXT"])))
         f.write("inline constexpr const char* kNeowUnique[%d] = {%s};\n" % (len(nr["UNIQUE_REWARDS"]), ", ".join(json.dumps(x) for x in nr["UNIQUE_REWARDS"])))
-        dt = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["DungeonTransitionScreen"]["TEXT"]
+        dt = loc("ui")["DungeonTransitionScreen"]["TEXT"]
         f.write("inline constexpr const char* kDungeonText[%d] = {%s};   // DungeonTransitionScreen\n" % (len(dt), ", ".join(json.dumps(x) for x in dt)))
         f.write("namespace opt {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, k in enumerate(op_names)) + "};\n}\n")
         f.write("namespace treasure {\nenum {\n" + "".join("    %s = %d,\n" % (k, i) for i, k in enumerate(tr_names)) + "};\n")
         f.write("inline constexpr float kScale = %g;   // packed at this many px per game px\n" % TK)
         f.write("inline constexpr short kBox[][4] = {" + ", ".join("{%d, %d, %d, %d}" % b for b in tr_boxes) + "};   // the crop on its 512 canvas (x0, y0 down, x1, y1)\n}\n")
-        tt = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))
+        tt = loc("ui")
         f.write("inline constexpr const char* kTreasureRoomText = %s;\n" % json.dumps(tt["TreasureRoom"]["TEXT"][0]))
         f.write("inline constexpr const char* kTreasureRoomBossText = %s;   // TreasureRoomBoss: Skip Chest\n" % json.dumps(tt["TreasureRoomBoss"]["TEXT"][0]))
         f.write("inline constexpr const char* kBossChestText = %s;   // BossChest: the ProceedButton once open\n" % json.dumps(tt["BossChest"]["TEXT"][0]))
         ds = tt["DeathScreen"]["TEXT"]
         f.write("inline constexpr const char* kDeathText[%d] = {%s};   // DeathScreen\n" % (len(ds), ", ".join(json.dumps(x) for x in ds)))
-        sbj = json.load(open(os.path.join(assets, "localization", "eng", "score_bonuses.json"), encoding="utf8"))
+        sbj = loc("score_bonuses")
         f.write("struct ScoreBonusText { const char* key; const char* name; const char* desc; };   // score_bonuses.json\n")
         f.write("inline constexpr ScoreBonusText kScoreBonus[] = {%s};\n" % ", ".join(
             "{%s, %s, %s}" % (json.dumps(k), json.dumps(v["NAME"]), json.dumps(v["DESCRIPTIONS"][0]) if v["DESCRIPTIONS"] else "nullptr") for k, v in sbj.items()))
@@ -1549,33 +1569,33 @@ def main(assets, romfs, build, header):
         f.write("inline constexpr const char* kBossRelicText[%d] = {%s};   // BossRelicSelectScreen\n" % (len(br), ", ".join(json.dumps(x) for x in br)))
         f.write("namespace map {\nenum {\n" + "".join("    %s = %d,\n" % (n, i) for i, n in enumerate(map_names)) + "};\n}\n")
         # AbstractCard.cantUseMessage (SingleCardViewPopup 9: not your turn, 10: entangled, 11: energy, 13: can't play)
-        sv = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["SingleCardViewPopup"]["TEXT"]
+        sv = loc("ui")["SingleCardViewPopup"]["TEXT"]
         f.write("inline constexpr const char* kCantUse[4] = {%s};\n" % ", ".join(json.dumps(sv[i]) for i in (9, 10, 11, 13)))
-        uj = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))
+        uj = loc("ui")
         for key, nm in (("CombatRewardScreen", "kRewardScreenText"), ("RewardItem", "kRewardItemText"), ("CardRewardScreen", "kCardRewardText")):
             t = uj[key]["TEXT"]; f.write("inline constexpr const char* %s[%d] = {%s};\n" % (nm, len(t), ", ".join(json.dumps(x) for x in t)))
         # the map Legend's labels (ui.json "Legend": every third entry is a label, the 19th the title)
-        lg = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["Legend"]["TEXT"]
+        lg = loc("ui")["Legend"]["TEXT"]
         f.write("inline constexpr const char* kLegendText[7] = {%s};\n" % ", ".join(json.dumps(lg[i]) for i in (0, 3, 6, 9, 12, 15, 18)))
         # LegendItem's TipHelper.renderGenericTip(header, body): the two entries after each label
         f.write("inline constexpr const char* kLegendTip[6][2] = {%s};\n" % ", ".join("{%s, %s}" % (json.dumps(lg[3 * i + 1]), json.dumps(lg[3 * i + 2])) for i in range(6)))
         # monster display names (localization/eng/monsters.json NAME) for the aim pad's labels
-        import json
-        mon = json.load(open(os.path.join(assets, "localization", "eng", "monsters.json"), encoding="utf8"))
+        mon = loc("monsters"); mon_e = eng("monsters")
         f.write("struct MonsterName { const char* id; const char* name; };\ninline constexpr MonsterName kMonsterNames[] = {\n")
         for k, v in sorted(mon.items()):
             nm = v.get("NAME", "")
-            if nm and all(32 <= ord(ch) < 127 for ch in k + nm): f.write("    {%s, %s},\n" % (json.dumps(k), json.dumps(nm)))
+            if mon_e[k].get("NAME") and all(32 <= ord(ch) < 127 for ch in k + mon_e[k]["NAME"]): f.write("    {%s, %s},\n" % (json.dumps(k), json.dumps(nm)))
         f.write("};\n")
         # monster dialogue (monsters.json DIALOG) for the speech bubbles: id, index, the line with its NL / @ ~ # marks
         f.write("struct MonsterDialog { const char* id; int index; const char* text; };\ninline constexpr MonsterDialog kMonsterDialog[] = {\n")
         for k, v in sorted(mon.items()):
             for i, ln in enumerate(v.get("DIALOG") or []):
-                if ln and all(32 <= ord(ch) < 127 for ch in k + ln): f.write("    {%s, %d, %s},\n" % (json.dumps(k), i, json.dumps(ln)))
+                en = mon_e[k]["DIALOG"][i]
+                if en and all(32 <= ord(ch) < 127 for ch in k + en): f.write("    {%s, %d, %s},\n" % (json.dumps(k), i, json.dumps(ln)))
         f.write("};\n")
         # card description templates (localization cards.json: !D! / !B! / !M! values, NL breaks) and the keyword
         # names that render gold (keywords.json, GameDictionary), for the packed cards' text
-        cj = json.load(open(os.path.join(assets, "localization", "eng", "cards.json"), encoding="utf8"))
+        cj = loc("cards")
         # ext: EXTENDED_DESCRIPTION's first three (Finisher's and Flechettes' live counts in hand)
         f.write("struct CardDesc { const char* id; const char* name; const char* desc; const char* upDesc; const char* ext[3]; };\ninline constexpr CardDesc kCardDescs[] = {\n")
         for cid in [k for k, r in by.items() if r["color"] in [c[2] for c in CLASSES] + ["CURSE", "COLORLESS"]]:   # statuses too (Wound, Burn, Void)
@@ -1585,21 +1605,16 @@ def main(assets, romfs, build, header):
             f.write("    {%s, %s, %s, %s, {%s}},\n" % (json.dumps(cid), json.dumps(e["NAME"]), json.dumps(e["DESCRIPTION"]), json.dumps(e.get("UPGRADE_DESCRIPTION", "")),
                                                    ", ".join(json.dumps(x) for x in ext)))
         f.write("};\n")
-        kw = json.load(open(os.path.join(assets, "localization", "eng", "keywords.json"), encoding="utf8"))
-        kwnames = sorted({n for d in kw.values() for e in d.values() if isinstance(e, dict) for n in e.get("NAMES", []) if all(32 <= ord(ch) < 127 for ch in n) and " " not in n})
+        kw = loc("keywords")
         # keyword tooltips (GameDictionary: the proper name for the header, the body with #b / #y colour marks)
-        f.write("struct KeywordTip { const char* name; const char* header; const char* desc; };\ninline constexpr KeywordTip kKeywordTips[] = {\n")
-        for d in kw.values():
-            for key, e in d.items():
-                if not isinstance(e, dict) or "DESCRIPTION" not in e: continue
-                for n in e.get("NAMES", []):
-                    if all(32 <= ord(ch) < 127 for ch in n) and " " not in n:
-                        head = " ".join(w[:1].upper() + w[1:] for w in e["NAMES"][0].split())   # parentWord, capitalized
-                        f.write("    {%s, %s, %s},\n" % (json.dumps(n), json.dumps(head), json.dumps(e["DESCRIPTION"])))
+        # key: the dictionary's own (the same in every language). A language has its own number of names: empty rows after
+        f.write("struct KeywordTip { const char* key; const char* name; const char* header; const char* desc; };\ninline constexpr KeywordTip kKeywordTips[] = {\n")
+        rows = lang_text.keyword_rows(kw)
+        for row in rows + [("", "", "", "")] * (kw_rows - len(rows)): f.write("    {%s},\n" % ", ".join(json.dumps(x) for x in row))
         f.write("};\n")
         # potions: name, the description as a printf template around the potency (DESCRIPTIONS[0] + potency + [1], or
         # [1] + potency + [2] when [0] is empty, as Swift Potion's), and the packed art
-        pj = json.load(open(os.path.join(assets, "localization", "eng", "potions.json"), encoding="utf8"))
+        pj = loc("potions")
         f.write("struct PotionText { const char* id; const char* name; const char* desc; int sprS, sprL; const char* descAlt; int rainS, rainL, glassS, glassL; };\n"
                 "inline constexpr PotionText kPotionText[] = {\n")
         for pid in POTION_ART:
@@ -1613,11 +1628,11 @@ def main(assets, romfs, build, header):
         f.write("};\n")
         # the enemy inspect: AbstractMonster's intent tip text (ui.json) and each ported power's name and DESCRIPTIONS
         # (powers.json), which the UI joins around the amounts as each power's updateDescription does
-        am = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["AbstractMonster"]["TEXT"]
-        ct = json.load(open(os.path.join(assets, "localization", "eng", "ui.json"), encoding="utf8"))["AbstractCreature"]["TEXT"]
+        am = loc("ui")["AbstractMonster"]["TEXT"]
+        ct = loc("ui")["AbstractCreature"]["TEXT"]
         f.write("inline constexpr const char* kCreatureText[%d] = {%s};   // AbstractCreature.TEXT (Stunned!, Interrupted!)\n" % (len(ct), ", ".join(json.dumps(t) for t in ct)))
         # MoveNameEffect: each monster's monsters.json MOVES (the core's kMoveNames picks the index)
-        mj = json.load(open(os.path.join(assets, "localization", "eng", "monsters.json"), encoding="utf8"))
+        mj = loc("monsters")
         mids = ["AcidSlime_L", "AcidSlime_M", "Cultist", "FungiBeast", "GremlinFat", "GremlinNob", "GremlinTsundere", "GremlinWizard",
                 "Hexaghost", "JawWorm", "Lagavulin", "Looter", "FuzzyLouseDefensive", "FuzzyLouseNormal", "SlaverBlue", "SlaverRed",
                 "SlimeBoss", "SpikeSlime_L", "SpikeSlime_M", "TheGuardian", "Mugger", "SnakePlant", "Snecko", "GremlinLeader", "Champ", "BronzeAutomaton"]
@@ -1627,8 +1642,8 @@ def main(assets, romfs, build, header):
             f.write("    {%s, {%s}, %d},\n" % (json.dumps(mid), ", ".join(json.dumps(t) for t in (mv + [""] * 8)[:8]), len(mv)))
         f.write("};\n")
         f.write("inline constexpr const char* kIntentText[%d] = {%s};\n" % (len(am), ", ".join(json.dumps(t) for t in am)))
-        pw = json.load(open(os.path.join(assets, "localization", "eng", "powers.json"), encoding="utf8"))
-        stj = json.load(open(os.path.join(assets, "localization", "eng", "stances.json"), encoding="utf8"))
+        pw = loc("powers")
+        stj = loc("stances")
         f.write("inline constexpr const char* kStanceText[4][2] = {%s};   // stances.json, in Stance's order: NAME, DESCRIPTION\n" % ", ".join(
             "{%s, %s}" % (json.dumps(stj[k]["NAME"]), json.dumps(stj[k]["DESCRIPTION"][0].replace("[W]", "[E]"))) for k in ("Neutral", "Wrath", "Calm", "Divinity")))
         f.write("struct PowerText { const char* id; const char* name; const char* desc[6]; };\ninline constexpr PowerText kPowerText[] = {\n")
@@ -1658,7 +1673,7 @@ def main(assets, romfs, build, header):
         f.write("};\n")
         # relics, in kRelicDefs order (build/gen/relics.txt): NAME, FLAVOR and DESCRIPTIONS (relics.json), which
         # relicDescription joins as the relic's getUpdatedDescription does
-        rj = json.load(open(os.path.join(assets, "localization", "eng", "relics.json"), encoding="utf8"))
+        rj = loc("relics")
         f.write("struct RelicText { const char* id; const char* name; const char* flavor; const char* desc[4]; int descCount; };\n"
                 "inline constexpr RelicText kRelicText[] = {\n")
         for rid, _ in relic_rows:
@@ -1668,13 +1683,13 @@ def main(assets, romfs, build, header):
         f.write("};\n")
         gs = uj["GridCardSelectScreen"]["TEXT"]   # Confirm, Cancel, Confirm Your Selection, Leave
         f.write("inline constexpr const char* kGridSelectText[%d] = {%s};\n" % (len(gs), ", ".join(json.dumps(t) for t in gs)))
-        f.write("inline constexpr const char* kKeywords[] = {\n" + "".join("    %s,\n" % json.dumps(n) for n in kwnames) + "};\n")
         # GameTips: the "Random Tips" tutorial strings (a console build leaves out "PC Tips"), shown under the rewards
-        tu = json.load(open(os.path.join(assets, "localization", "eng", "tutorials.json"), encoding="utf8"))
+        tu = loc("tutorials")
         tips = tu.get("Random Tips", {}).get("TEXT", [])
         f.write("inline constexpr const char* kGameTips[] = {%s};\ninline constexpr int kGameTipCount = %d;\n"
                 % (", ".join(json.dumps(t) for t in tips) or "\"\"", len(tips)))
         f.write("}\n")
+    lang_text.write(texts, write_header, header, os.path.join(romfs, "lang"))
     pack_sfx(assets, romfs)
     pack_music(assets, romfs)
     open(os.path.join(romfs, "manifest.txt"), "w").write("sts3ds romfs, generated by tools/pack_proto.py\n")

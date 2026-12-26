@@ -150,7 +150,7 @@ std::unique_ptr<Speech> savedFx;
 // centred in the bar's free stretch after the floor number; flush to its left end when that is too narrow. The bar
 // changes under it (the floor goes up as the room is entered, the gold counts up), so drawGameSaved follows it.
 // Too narrow (the map's run timer takes the bar's end): just under the bar, flush right.
-float savedW() const { return textWidth(F_BOLD, "Game Saved") + 8; }   // the per-letter layout runs a little wider than the word
+float savedW() const { return textWidth(F_BOLD, spr::kGameSavedText[0]) + 8; }   // the per-letter layout runs a little wider than the word
 bool savedFits() const { return barFree1 - barFree0 >= savedW(); }
 float savedX() const { return savedFits() ? (barFree0 + barFree1) / 2 : 400 - 6 - savedW() / 2; }
 float savedY() const { return std::floor((savedFits() ? 11 : 33) - inkMid(F_BOLD, 'H') + 0.5f); }

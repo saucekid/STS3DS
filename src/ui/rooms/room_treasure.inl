@@ -558,10 +558,10 @@ struct TreasureRoomUi : RoomUi {
             float a = std::min(1.0f, std::max(0.0f, (t - 0.5f) / 0.4f));
             C2D_ImageTint it; C2D_AlphaImageTint(&it, a);
             C2D_Image bi = img(g_sheet, spr::btn_a);
-            float tw = textWidth(F_BODY, "Open"), bw = bi.subtex->width, w = bw + 3 + tw;
+            float tw = textWidth(F_BODY, tr("Open")), bw = bi.subtex->width, w = bw + 3 + tw;
             float ix = v.x(kChestX) - w / 2, iy = v.y(kChestY - 280);
             C2D_DrawImageAt(bi, ix, iy - bi.subtex->height / 2.0f, 0.08f, &it, 1, 1);
-            drawText(F_BODY, "Open", ix + bw + 3, std::floor(iy - ui::inkMid(F_BODY, 'O') + 0.5f), 0.08f, (kCream & 0x00FFFFFF) | ((u32)(255 * a) << 24), 0);
+            drawText(F_BODY, tr("Open"), ix + bw + 3, std::floor(iy - ui::inkMid(F_BODY, 'O') + 0.5f), 0.08f, (kCream & 0x00FFFFFF) | ((u32)(255 * a) << 24), 0);
         }
     }
 };
