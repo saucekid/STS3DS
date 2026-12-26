@@ -5884,7 +5884,7 @@ struct Screen {
             x += kFloorX + textWidth(F_BOLD, fl) + kGap;
             icon(spr::ui_ascension, x); num(ascS.c_str(), x + kFloorX, run.asc == 20 ? kGold : kRed);
         }
-        barFree0 = x + kFloorX + textWidth(F_BOLD, run.asc > 0 ? ascS.c_str() : fl) + kGap;            // the free stretch: "Game Saved" goes in it
+        barFree0 = x + kFloorX + textWidth(F_BOLD, run.asc > 0 ? ascS.c_str() : fl) + kGap;            // the free stretch: "Game Saved" goes at its right end
         const bool turn = !timer && rwMode != RW_LIST && !roomless;
         barFree1 = 400 - kMargin - (timer || turn ? right + kGap : 0);
         if (g_rules.mods && run.active)                                // renderDailyMods: as many icons as the bar has room for

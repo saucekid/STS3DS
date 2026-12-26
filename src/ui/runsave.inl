@@ -145,15 +145,20 @@ void saveRun(int type) {
 
 // ---- GameSavedEffect: SpeechTextEffect(1450, HEIGHT - 26, 2 s, "#y~Game~ #y~Saved~", FADE_IN) in the top panel, in
 // turnNumFont (bordered): the words fade in where they stand, one every 0.03 s, waving, and fade for the last 0.3 s.
-// Port: on the bar's centre line, in the free stretch between the floor number and the turn / timer.
+// Port: on the bar's centre line, in its right corner while that is clear, else just left of the turn.
 std::unique_ptr<Speech> savedFx;
-// centred in the bar's free stretch after the floor number; flush to its left end when that is too narrow. The bar
-// changes under it (the floor goes up as the room is entered, the gold counts up), so drawGameSaved follows it.
-// Too narrow (the map's run timer takes the bar's end): just under the bar, flush right.
-float savedW() const { return textWidth(F_BOLD, spr::kGameSavedText[0]) + 8; }   // the per-letter layout runs a little wider than the word
-bool savedFits() const { return barFree1 - barFree0 >= savedW(); }
-float savedX() const { return savedFits() ? (barFree0 + barFree1) / 2 : 400 - 6 - savedW() / 2; }
-float savedY() const { return std::floor((savedFits() ? 11 : 33) - inkMid(F_BOLD, 'H') + 0.5f); }
+// The bar changes under it (the turn comes up as a fight starts), so drawGameSaved follows it, sliding over.
+// Too narrow (the map's run timer takes the bar's end): under the bar and the seed, flush right.
+static float savedW() {                                     // the words alone, not their marks ("#y~Game~")
+    std::string t; for (const char* p = spr::kGameSavedText[0]; *p; p++) { if (*p == '#' && p[1]) p++; else if (*p != '~') t += *p; }
+    return textWidth(F_BOLD, t.c_str());
+}
+float savedEnd() const {                                    // its right end in the bar, 0 if it has no room there; closer to its neighbours (7 px, not 14) if it must
+    const float w = savedW(), lo = barFree0 - 7, tight = barFree1 < 390 ? barFree1 + 7 : barFree1;
+    return barFree1 - barFree0 >= w ? barFree1 : tight - lo >= w ? tight : 0;
+}
+float savedX() const { const float e = savedEnd(); return (e > 0 ? e : 400 - 6) - savedW() / 2; }
+float savedY() const { return std::floor((savedEnd() > 0 ? 11 : 40) - inkMid(F_BOLD, 'H') + 0.5f); }
 void gameSaved() {
     savedFx = std::make_unique<Speech>();
     Speech& sp = *savedFx;
@@ -169,7 +174,7 @@ void drawGameSaved() {                                      // ticked here: once
     sp.dur -= dt;
     const float wx = savedX(), wy = savedY();
     if (wx != sp.ax || wy != sp.ay) {
-        const float dx = wx - sp.ax, dy = wy - sp.ay; sp.ax = wx; sp.ay = wy;
+        const float dx = std::fabs(wx - sp.ax) < 1 ? wx - sp.ax : (wx - sp.ax) * 0.2f, dy = wy - sp.ay; sp.ax += dx; sp.ay = wy;
         for (auto& w : sp.words) { w.x += dx; w.tx += dx; w.y += dy; w.ty += dy; }
     }
     tickWords(sp, dt, false);
