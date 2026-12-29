@@ -6,8 +6,12 @@ the game's own frame layers (bg + portrait + frame + banner + orb), at hand size
 game: git-ignored, never published. Needs pillow + numpy (tools/requirements.txt)."""
 import os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
-import numpy as np
-from PIL import Image, ImageFilter
+try:
+    import numpy as np
+    from PIL import Image, ImageFilter
+except ImportError as e:
+    sys.exit("%s. To only make the game's files, use STS3DS-Builder.exe from the releases page: nothing to install.\n"
+             "To build from source: python -m venv tools/.venv && tools/.venv/Scripts/pip install -r tools/requirements.txt" % e)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spine_pose as sp
 

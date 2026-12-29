@@ -152,6 +152,7 @@ void spinePrefetch(const char* name) {
     LightEvent_Signal(&g_work);
 }
 void spinePump() { for (auto& a : g_assets) if (a->state == 2) { finishAsset(*a); return; } }
+bool spineReading() { for (auto& a : g_assets) if (a->state < 2) return true; return false; }
 const SpineAsset* spineAsset(const char* name) {
     SpineAsset* a = findAsset(name);
     if (!a) { auto n = std::make_unique<SpineAsset>(); n->name = name; a = n.get(); g_assets.push_back(std::move(n)); }

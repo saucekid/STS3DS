@@ -15,7 +15,7 @@ extern int rate;                 // steps a drawn frame: 1, or 2 at 30 frames a 
 extern bool old;                 // an Old 3DS (2DS): slower, 64 MB
 extern bool small;               // little memory: 16-bit textures (lowmem.cpp), few sounds kept (sfx.cpp)
 #if defined(STS3DS_DEV)
-extern double ms[3]; extern int n[2];
+extern double ms[3]; extern int n[2], force;
 #endif
 void init(bool isNew);
 bool tight();                    // small memory, and little of it left: the caches let go of what was used longest ago

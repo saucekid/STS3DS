@@ -1089,14 +1089,15 @@ void Skeleton::finish() {
         }
         items.push_back(it);
     }
-}
-
-void Skeleton::bounds(float& minX, float& minY, float& maxX, float& maxY) const {
-    minX = minY = 3.4e38f; maxX = maxY = -3.4e38f;
+    float x0 = 3.4e38f, y0 = 3.4e38f, x1 = -3.4e38f, y1 = -3.4e38f;
     for (size_t i = 0; i + 1 < world.size(); i += 2) {
-        minX = std::fmin(minX, world[i]); maxX = std::fmax(maxX, world[i]);
-        minY = std::fmin(minY, world[i + 1]); maxY = std::fmax(maxY, world[i + 1]);
+        const float x = world[i], y = world[i + 1];
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
     }
+    box[0] = x0; box[1] = y0; box[2] = x1; box[3] = y1;
 }
 
 } // namespace spine

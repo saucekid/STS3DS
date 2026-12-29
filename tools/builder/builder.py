@@ -182,7 +182,25 @@ def window():
     w.protocol("WM_DELETE_WINDOW", close); poll()
     w.mainloop()
 
+def from_source():
+    """what to tell someone who opened this script instead of the exe (None: the kit and the modules are here)"""
+    missing = []
+    for m in ("numpy", "PIL", "gltflib"):
+        try: __import__(m)
+        except ImportError: missing.append(m)
+    if os.path.isdir(os.path.join(RES, "tools")) and not missing: return None
+    return ("This is the builder's source code, which can't build the game by itself.\n\nDownload STS3DS-Builder.exe instead and open that: nothing else to install.\n"
+            "https://github.com/saucekid/STS3DS/releases")
+
 if __name__ == "__main__":
+    if not FROZEN and (why := from_source()):
+        print(why)
+        if len(sys.argv) == 1:
+            try:
+                import tkinter as tk; from tkinter import messagebox
+                r = tk.Tk(); r.withdraw(); messagebox.showinfo("STS3DS Builder", why)
+            except Exception: pass
+        sys.exit(1)
     if len(sys.argv) == 4 and sys.argv[1] == "--build":
         quiet(); prog = open(os.path.join(tempfile.gettempdir(), "sts3ds-builder.progress"), "w", buffering=1)
         try: build(sys.argv[2], sys.argv[3], lambda p, t: prog.write("%.3f %s\n" % (p, t)))

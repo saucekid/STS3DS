@@ -91,6 +91,17 @@ void AnimationState::apply(Skeleton& sk) {
         if (alpha >= 1) { alpha = 1; cur.previous = nullptr; }
         sk.mix(*cur.animation, time, cur.loop, alpha);
     }
+    passEvents(cur, time);
+}
+
+bool AnimationState::pass() {
+    if (track && (track->previous || track->next || (!track->loop && track->time >= track->endTime))) return false;
+    fired = 0;
+    if (track) passEvents(*track, track->time);
+    return true;
+}
+
+void AnimationState::passEvents(TrackEntry& cur, float time) {
     if (const auto& ev = cur.animation->events; !ev.empty()) {   // EventTimeline: the keys in (last, now], round the loop's end
         float last = cur.lastTime, now = time;
         const float d = cur.animation->duration;

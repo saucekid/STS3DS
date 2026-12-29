@@ -52,9 +52,9 @@ namespace proto {
 #if defined(STS3DS_DEV)
 // dev: what a frame's CPU time goes to: PROF("name") times its scope; the overlay lists the dearest
 struct Prof { const char* n; double ms = 0; u64 t = 0; };
-static std::vector<Prof> g_prof;
+static std::vector<Prof> g_prof; static std::vector<u64> g_spike;
 struct ProfScope { int i; u64 t0; ProfScope(const char* n) { i = -1; for (int k = 0; k < (int)g_prof.size(); k++) if (g_prof[k].n == n) i = k; if (i < 0) { i = (int)g_prof.size(); g_prof.push_back({n}); } t0 = svcGetSystemTick(); }
-                   ~ProfScope() { g_prof[i].t += svcGetSystemTick() - t0; } };
+                   ~ProfScope() { const u64 d = svcGetSystemTick() - t0; g_prof[i].t += d; if (g_spike.size() <= (size_t)i) g_spike.resize(i + 1, 0); g_spike[i] += d; } };
 #define PROF(n) ProfScope prof_##__LINE__(n)
 #else
 #define PROF(n) ((void)0)
@@ -1003,7 +1003,7 @@ void load() {
             char* e = std::strchr(l, '='); if (!e) continue;
             *e++ = 0; e[std::strcspn(e, "\r\n")] = 0; const std::string k = l; const int v = std::atoi(e);
             if (k == "act") act = v; else if (k == "lang") language = e; else if (k == "keys") keys = v; else if (k == "emerald") emerald = v; else if (k == "enddemo") enddemo = v; else if (k == "cls") cls = v;
-            else if (k == "ftue") ftue = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "ink") ink = v; else if (k == "toast") toast = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
+            else if (k == "ftue") ftue = v; else if (k == "dry") pace::force = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "ink") ink = v; else if (k == "toast") toast = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
         }
         std::fclose(f);
     }
@@ -1140,6 +1140,7 @@ void stateAgain() { stateLost(); setState(g_wAdd > 0, g_wAdd > 0 || g_soft); }  
 // sheet itself first (an invisible, off-screen draw), and the rebind then only reloads the filter.
 void imageFilter(C2D_Image im, bool linear, bool inFrame) {
     C3D_Tex* t = im.tex;
+    inFrame = inFrame && !pace::dry;                     // a step not drawn binds nothing: the next frame's first card kept that sheet, not its own
     if (inFrame) { C2D_ImageTint z; C2D_AlphaImageTint(&z, 0); C2D_DrawImageAt(im, -512, -512, 0, &z, 0.01f, 0.01f); }
     C2D_Flush();
     C3D_TexSetFilter(t, linear ? GPU_LINEAR : GPU_NEAREST, linear ? GPU_LINEAR : GPU_NEAREST);
@@ -2573,8 +2574,9 @@ struct Screen {
     int nextEmerald = -1;                                            // the next fight's burning-elite buff (Combat::emeraldBuff)
     // The skeletons of the fights that may come next, read ahead on the worker thread while the map or a room is up: the
     // lists' front two of each kind and the act's boss, their monsters as three rolls of the encounter make them. A list a
-    // floor, an encounter a frame; the textures while no fight moves.
-    std::vector<std::string> prefetch; u64 prefetchKey = ~0ull;
+    // floor, an encounter a frame; the textures while no fight moves. An Old 3DS reads in the time the game leaves over on
+    // its one core: not while the map opens on a new act, then an encounter at a time and a texture every third of a second.
+    std::vector<std::string> prefetch; u64 prefetchKey = ~0ull; int prefetchWait = 0;
     void prefetchTick() {
         if (!run.active) return;
 #if defined(STS3DS_DEVFILE)
@@ -2588,7 +2590,15 @@ struct Screen {
             gfx::spinePrefetch(chr().skeleton);
             return;
         }
+        if (pace::old) {
+            if (viewPile == 4 && scrollWait > 0) return;
+            if (prefetchWait > 0) { prefetchWait--; return; }
+            prefetchWait = 20;
+            if (viewPile || !fighting()) gfx::spinePump();
+            if (gfx::spineReading()) return;
+        }
         if (!prefetch.empty()) {
+            PROF("prefetch");
             const std::string key = prefetch.front(); prefetch.erase(prefetch.begin());
             for (int roll = 0; roll < 3; roll++) {
                 RunRngs r{StsRandom(roll * 977 + 1), StsRandom(roll * 977 + 2), StsRandom(roll * 977 + 3), StsRandom(roll * 977 + 4), StsRandom(roll * 977 + 5)};
@@ -2599,7 +2609,7 @@ struct Screen {
                     const char* an; float k; gfx::spinePrefetch(skeletonOf(m.get(), an, &k));
                 }
             }
-        } else if (viewPile || !fighting()) gfx::spinePump();
+        } else if (viewPile || !fighting()) { PROF("skeltex"); gfx::spinePump(); }
     }
     void startFight(const char* key, RoomKind kind) {
         FIGHTLOG("begin");
@@ -3518,6 +3528,10 @@ struct Screen {
         }
         auto it = std::find(gsel.picked.begin(), gsel.picked.end(), d);
         if (it != gsel.picked.end()) { gsel.picked.erase(it); return; }
+        if (gsel.anyNumber && gsel.need > 0 && (int)gsel.picked.size() >= gsel.need) {   // selectHoveredCard: no more than numCardsToSelect (Well-Laid Plans, Purity)
+            if (gsel.need > 1) return;
+            gsel.picked.clear();                                   // a single one is changed for the new
+        }
         gsel.picked.push_back(d); pickSfx();
         if (g_opt.handConf && gsel.fromHand && gsel.need == 1 && !gsel.anyNumber) { gsel.autoClose = 15; return; }   // FAST_HAND_CONF
         if ((int)gsel.picked.size() == gsel.need && !gsel.anyNumber) { gsel.confirmUp = true; confX = 400 * kRetK; viewSel = -1; confT = 0; }
@@ -4414,11 +4428,12 @@ struct Screen {
             if (cr->id == "Hexaghost") drawGhost(cr, cx + ox, floor, tint.a);
             else if (cr->id == "BronzeOrb") drawOrb(cr, cx + ox, floor, tint.a, 0.5f);
             else if (a.sk) {                                  // feet (the skeleton origin) on the spot
-                { PROF("pose"); a.st->apply(*a.sk);
+                { PROF("pose"); const bool still = pace::dry && !a.sk->drawList().empty() && a.st->pass();   // not drawn: the pose can wait
+                if (!still) a.st->apply(*a.sk);
                 if (a.st->fired && !viewPile && !settingsUp() && rwMode == RW_NONE &&       // SlimeAnimListener (not with a screen up)
                     (cr->id == "AcidSlime_L" || cr->id == "AcidSlime_M" || cr->id == "AcidSlime_S" || cr->id == "SpikeSlime_S")) for (int n = a.st->fired; n--;) {
                     static const char* const kBlink[4] = {"SLIME_BLINK_1", "SLIME_BLINK_2", "SLIME_BLINK_3", "SLIME_BLINK_4"}; sfx::play(kBlink[std::rand() % 4]); FIGHTLOG("blink"); }
-                a.sk->finish(); }
+                if (!still) a.sk->finish(); }
                 // follow the pose (Lagavulin stands up, attacks reach out), smoothed so idles don't jitter the UI
                 float x0, y0, x1, y1; a.sk->bounds(x0, y0, x1, y1);
                 const float ks = kSpineScale * a.k;
@@ -4506,6 +4521,7 @@ struct Screen {
                 }
             }
             if (cr != &c->player && !dead) {
+                PROF("intent");
                 const Monster* m = static_cast<const Monster*>(cr);
                 if (a.intentSeq != m->intentSeq) {   // createIntent: from nothing again, a change of mind mid-turn too
                     const bool again = a.intentSeq >= 0 && battleStarted && !(c->turn <= 1 && !enemyPhase && a.intentTarget == 0);
@@ -4575,7 +4591,7 @@ struct Screen {
         const bool under = roomUi && roomUi->underFx();
         if (under) roomUi->drawTop();
 
-        if (!ownScene) { enemyNames(); intentFlashes(); }   // AbstractMonster.render's last, and its FlashIntentEffects over every monster
+        if (!ownScene) { PROF("names"); enemyNames(); intentFlashes(); }   // AbstractMonster.render's last, and its FlashIntentEffects over every monster
         std::vector<Creature*> units(alive.begin(), alive.end()); units.push_back(&c->player);
         for (Creature* u : units) {                     // updateReticle: in at 3/s, springing out from 15 px inside over 1 s
             Anim& r = animOf(u);
@@ -4661,9 +4677,9 @@ struct Screen {
         auto o = c->outcome();
         if (rwMode != RW_NONE && viewPile != 4) rewardsTop();
         soulsOnTop();
-        if (inspect && focus < (int)c->hand.size()) drawInspect();
-        enemyInspectTop();
-        viewerTop();
+        if (inspect && focus < (int)c->hand.size()) { PROF("inspect"); drawInspect(); }
+        { PROF("einspect"); enemyInspectTop(); }
+        { PROF("viewer"); viewerTop(); }
         drawCoins();
         drawMvfx(true);                                  // the shared card effects' sparks, curls and imprints, over the room
         if (roomUi) drawPopups();                         // a room's numbers last, over its effects (StrikeEffect's queue order)
@@ -4677,12 +4693,13 @@ struct Screen {
     // middle (refreshSelectedCards: HEIGHT / 2 + 160, 240 apart, closer as more come), each easing to its place.
     std::vector<float> handPickX;
     void handPickTop(float a) {
+        const int n = (int)gsel.picked.size(); std::string tip = gsel.tip;
+        if (gsel.need > 1 && gsel.need < (int)gsel.pool.size()) tip += "  " + std::to_string(n) + "/" + std::to_string(gsel.need);   // port: how many of the most allowed
         C2D_DrawRectSolid(-8, 0, 0.94f, 416, 240, C(0, 0, 0, (u8)(110 * a)));   // port: a light dim so the words read
         setOutlineColor(C(0, 0, 0)); ui::setShadow(1, 0.5f);
-        float fit = std::min(1.0f, 384.0f / std::max(1.0f, textWidth(F_BOLD, gsel.tip.c_str())));   // one line, as the game's
-        drawTextScaled(F_BOLD, gsel.tip.c_str(), 200, g_rules.blights.empty() ? 56 : 76, 0.95f, withAlpha(kCream, a), fit);
+        float fit = std::min(1.0f, 384.0f / std::max(1.0f, textWidth(F_BOLD, tip.c_str())));   // one line, as the game's
+        drawTextScaled(F_BOLD, tip.c_str(), 200, g_rules.blights.empty() ? 56 : 76, 0.95f, withAlpha(kCream, a), fit);
         setOutlineColor(0); ui::setShadow(0, 0);
-        const int n = (int)gsel.picked.size();
         if ((int)handPickX.size() != n) handPickX.resize(n, 200);
         const float W = 66, gap = n <= 1 ? 0 : std::min(W + 10, 330.0f / (n - 1)), x0 = 200 - gap * (n - 1) / 2;
         for (int i = 0; i < n; i++) {
@@ -4994,6 +5011,7 @@ struct Screen {
             }
     }
     void drawMap(float a, float ox = 0, float oy = 0) {
+        PROF("map");
         const float sc = viewScroll + kMapScrollLo + oy, k = kMapK;
         static const float kSheet[3][2] = {{3000, 0}, {1980, 0.0001f}, {961, 0.0002f}};   // top, mid, bot: upper edge, depth
         for (int i = 0; i < 3; i++) {
@@ -8205,7 +8223,7 @@ struct Screen {
     // Resting hand cards are drawn once a frame into this texture, then turned into the fan from it (the bitmap text
     // can't turn). Cells 84 x 113, the card at (6, 6) in each (room for the orb), six to a row.
     C3D_Tex cacheTex; C3D_RenderTarget* cacheRT = nullptr;
-    Tex3DS_SubTexture cellSub[12]; const Card* cellCard[12]; int cellN = 0;
+    Tex3DS_SubTexture cellSub[12]; const Card* cellCard[12]; int cellN = 0; std::vector<u32> cacheKey; int cacheAge = 0;
     void initCache() {
         if (!C3D_TexInitVRAM(&cacheTex, 512, 256, GPU_RGBA8)) return;
         C3D_TexSetFilter(&cacheTex, GPU_LINEAR, GPU_LINEAR);
@@ -8213,9 +8231,24 @@ struct Screen {
     }
     void renderHandCache() {
         PROF("handcache");
-        cellN = 0;
-        if (!cacheRT) return;
+        if (!cacheRT) { cellN = 0; return; }
         c->handApplyPowers();
+        if (pace::dry) return;
+        C2D_Prepare(); stateLost();                       // citro2d remembers the last frame's texture: bound afresh
+        // The same cards with the same words as in the last frame: they are still in the texture (drawn again twice a second
+        // all the same, should anything else have been in that memory)
+        static std::vector<u32> key; key.clear();
+        for (const Card* k : c->hand) {
+            const HandPos* hp = posOf(k);
+            if (!hp || std::fabs(hp->a) < 0.002f) continue;
+            const C2D_Image im = cardImage(k, false); const spr::CardDesc* d = k->isLocked || k->unseen ? nullptr : cardDesc(k);
+            for (const void* p : {(const void*)k, (const void*)k->def, (const void*)im.tex, (const void*)im.subtex, (const void*)d}) key.push_back((u32)p);
+            for (int v : {(int)k->uuid, (int)k->type, k->cost, k->costForTurn, k->baseDamage, k->damage, k->baseBlock, k->block, k->baseMagicNumber, k->magicNumber, k->textCount, k->timesUpgraded, k->misc,
+                          k->isLocked | k->unseen << 1 | k->upgraded << 2 | k->freeToPlayOnce << 3 | (g_costFight && k->freeToPlay(*g_costFight)) << 4 | k->hasEnoughEnergy(*c) << 5}) key.push_back((u32)v);
+        }
+        if (key == cacheKey && ++cacheAge < 30) return;
+        cacheKey = key; cacheAge = 0; cellN = 0;
+        if (key.empty()) return;
         C2D_TargetClear(cacheRT, C(0, 0, 0, 0)); C2D_SceneBegin(cacheRT); cutClear();
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA); stateSync(); g_bAdd = -1;
         for (Card* k : c->hand) {
@@ -11426,6 +11459,16 @@ int run() {
         pace::step();                                 // an Old 3DS behind time: this step is not drawn
 #if defined(STS3DS_DEVFILE)
         dev::watch(home ? "home" : s->encounter);
+        {   // sdmc:/spike.txt: every step that took over 20 ms by the clock, and its dearest parts
+            static u64 was = 0; static int n = 0; static std::string out; const u64 now = svcGetSystemTick(); const double k = 1 / 268111.856, ms = was ? (now - was) * k : 0; was = now;
+            if (++n < 1500 && ms > 20) {
+                char b[96]; std::snprintf(b, sizeof b, "%d %.1f x%d", n, ms, pace::rate); out += b;
+                for (size_t i = 0; i < g_prof.size(); i++) if (g_spike.size() > i && g_spike[i] * k > 1.5) { std::snprintf(b, sizeof b, " %s %.1f", g_prof[i].n, g_spike[i] * k); out += b; }
+                out += "\n";
+            }
+            for (u64& v : g_spike) v = 0;
+            if (n % 600 == 0 && n <= 1800) { if (FILE* f = std::fopen("sdmc:/spike.txt", "a")) { std::fprintf(f, "== %s step %d\n%s", s->encounter, n, out.c_str()); std::fclose(f); } out.clear(); was = svcGetSystemTick(); }
+        }
 #endif
         hidScanInput(); keymap::sync(); keymap::raw = hidKeysDown();
         u32 down = keymap::map(hidKeysDown()), up = keymap::map(hidKeysUp()), held = keymap::map(hidKeysHeld());
@@ -11538,7 +11581,7 @@ int run() {
         stereo::end(top);
         const u64 tTop = svcGetSystemTick();
         C2D_TargetClear(bot, C(20, 26, 44)); C2D_SceneBegin(bot); cutClear();
-        if (s->unlockUp()) s->unlockDrawBottom(); else if (s->finaleUp()) s->finaleDraw(false); else if (s->deathUp()) s->deathDrawBottom(); else { s->drawBottom(); s->trayOverlay(); s->liftDraw(false); s->settingsBottom(); }
+        if (s->unlockUp()) s->unlockDrawBottom(); else if (s->finaleUp()) s->finaleDraw(false); else if (s->deathUp()) s->deathDrawBottom(); else { { PROF("bottom"); s->drawBottom(); } s->trayOverlay(); s->liftDraw(false); s->settingsBottom(); }
         s->ftueDraw(false);
         s->drawTransition(false);
         if (devMenu.on) devMenu.draw(*s, nullptr);

@@ -136,19 +136,19 @@ struct DrawCardNextTurnPower : SimplePower {
         c.addToBottom(removeSpecificPowerAction(owner, owner, "Draw Card"));
     }
 };
-// RetainCardsAction: "up to n" from the hand (HandCardSelectScreen anyNumber, canPickZero); the picks keep this turn
+// RetainCardsAction: up to n from the hand (HandCardSelectScreen upTo, canPickZero); the picks keep this turn, at the hand's right
 struct RetainCardsAction : Action {
     bool opened = false;
     explicit RetainCardsAction(int n) { amount = n; actionType = ActionType::CardManipulation; }
     void update(Combat& c) override {
         if (!opened) {
             opened = true;
-            openHandPick(c, c.hand, amount, "Retain"); c.choice.anyNumber = true;
+            openHandPick(c, c.hand, amount, tr("Retain")); c.choice.anyNumber = true;
             c.addToBottom(vfxAction(nullptr, Vfx::Wait, 0.25f));
             return;
         }
         std::vector<Card*> picks; if (!takePicks(c, picks)) return;
-        for (Card* k : picks) if (!(k->flags & CF_ETHEREAL)) k->retain = true;
+        for (Card* k : picks) { if (!(k->flags & CF_ETHEREAL)) k->retain = true; removeFromHand(c, k); c.hand.push_back(k); }
         isDone = true;
     }
 };
@@ -512,11 +512,11 @@ struct NightmareAction : Action {
     explicit NightmareAction(int n) { amount = n; actionType = ActionType::CardManipulation; }
     void apply(Combat& c, Card& k) { c.addToTop(applyPowerAction(c, &c.player, &c.player, std::make_unique<NightmarePower>(c, &c.player, amount, k), amount)); }
     void update(Combat& c) override {
-        if (opened) { std::vector<Card*> p; if (!takePicks(c, p)) return; if (!p.empty()) apply(c, *p[0]); isDone = true; return; }
+        if (opened) { std::vector<Card*> p; if (!takePicks(c, p)) return; if (!p.empty()) { apply(c, *p[0]); removeFromHand(c, p[0]); c.hand.push_back(p[0]); } isDone = true; return; }
         isDone = true;
         if (c.hand.empty()) return;
         if (c.hand.size() == 1) { apply(c, *c.hand.front()); return; }   // the bottom card
-        openHandPick(c, c.hand, 1, "Copy"); opened = true; isDone = false;
+        openHandPick(c, c.hand, 1, tr("Copy")); opened = true; isDone = false;
     }
 };
 void useNightmare(Combat& c, Card& card, Monster*) { c.addToBottom(std::make_unique<NightmareAction>(card.magicNumber)); }

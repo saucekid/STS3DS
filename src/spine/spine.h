@@ -168,9 +168,10 @@ public:
     const std::vector<DrawItem>& drawList() const { return items; }
     std::vector<float> world;
     // Axis-aligned bounds of the drawn vertices of the last pose.
-    void bounds(float& minX, float& minY, float& maxX, float& maxY) const;
+    void bounds(float& minX, float& minY, float& maxX, float& maxY) const { minX = box[0]; minY = box[1]; maxX = box[2]; maxY = box[3]; }
 
 private:
+    float box[4] = {3.4e38f, 3.4e38f, -3.4e38f, -3.4e38f};
     struct Slot { const Attachment* attachment; Color color; std::vector<float> deform; };
     struct Ik { float mix; int bend; };
     struct Tf { float rotateMix, translateMix, scaleMix, shearMix; };

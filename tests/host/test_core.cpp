@@ -2422,6 +2422,10 @@ static void greenCardTests() {
       f.c->player.maxHealth = f.c->player.currentHealth = 999; f.m->currentBlock = 0; f.c->endTurn(); f.c->settle();
       if (f.c->choice.open) pick(f, {k});
       CHECK(std::find(f.c->hand.begin(), f.c->hand.end(), k) != f.c->hand.end() && !k->retain); }
+    { RedFight f; f.c->hand.clear(); CHECK(f.play("Well Laid Plans")); Card* k = f.give("Strike_G"); Card* d = f.give("Defend_G"); Card* e = f.give("Slice");   // one card kept, whatever is handed back
+      f.c->player.maxHealth = f.c->player.currentHealth = 999; f.c->endTurn(); f.c->settle(); CHECK(f.c->choice.open && f.c->choice.need == 1 && f.c->choice.anyNumber);
+      pick(f, {k, d, e}); auto in = [&](Card* x) { return std::find(f.c->hand.begin(), f.c->hand.end(), x) != f.c->hand.end() && std::find(f.c->discardPile.begin(), f.c->discardPile.end(), x) == f.c->discardPile.end(); };
+      CHECK(in(k) && f.c->hand.front() == k); }
     { RedFight f; CHECK(f.play("Strike_G")); CHECK(f.play("Slice")); Card* k = f.give("Finisher"); CHECK(k->textCount == 2);
       f.c->play((int)f.c->hand.size() - 1, f.m); f.c->settle(); CHECK(k->textCount == -1); }
     // ---- rares
@@ -2534,6 +2538,8 @@ static void colorlessCardTests() {
     { RedFight f; f.c->hand.clear(); Card* b = f.give("Bash"); CHECK(f.play("Forethought")); CHECK(f.c->drawPile.front() == b && b->freeToPlayOnce); }
     { RedFight f; f.c->hand.clear(); Card* s = f.give("Strike_R"); Card* d = f.give("Defend_R"); f.give("Bash"); CHECK(f.play("Purity"));
       pick(f, {s, d}); CHECK(countId(f.c->exhaustPile, "Strike_R") == 1 && countId(f.c->exhaustPile, "Defend_R") == 1); }
+    { RedFight f; f.c->hand.clear(); Card* v[5]; for (Card*& k : v) k = f.give("Strike_R"); CHECK(f.play("Purity")); CHECK(f.c->choice.need == 3);   // no more than three
+      pick(f, {v[0], v[1], v[2], v[3], v[4]}); CHECK(countId(f.c->exhaustPile, "Strike_R") == 3); }
     { RedFight f; f.c->hand.clear(); f.give("Strike_R"); size_t h = f.c->hand.size(); CHECK(f.play("Impatience")); CHECK(f.c->hand.size() == h); }
     { RedFight f; f.c->hand.clear(); size_t dp = f.c->drawPile.size(); CHECK(f.play("Impatience")); CHECK(f.c->hand.size() == 2 && f.c->drawPile.size() == dp - 2); }
     { RedFight f; f.c->hand.clear(); CHECK(f.play("Jack Of All Trades")); CHECK(f.c->hand.size() == 1 && f.c->hand[0]->def->color == CardColor::Colorless); }

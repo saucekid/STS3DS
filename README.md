@@ -44,7 +44,7 @@ Remap the buttons in Settings → Input Settings.
 
 `STS3DS-Builder.exe` makes the 3DS files from your own copy of the game. Windows only, nothing else to install.
 
-1. Open it. It looks for your Steam or GOG copy of Slay the Spire (version 2.3.4); press Browse if it misses it.
+1. Download `STS3DS-Builder.exe` from the [releases page](https://github.com/saucekid/STS3DS/releases) (not *Source code*, which needs Python and more set up) and open it. It looks for your Steam or GOG copy of Slay the Spire (version 2.3.4); press Browse if it misses it.
 2. Choose where to save the files.
 3. Press **Build** and wait about ten minutes. It needs around 1.5 GB of free space while it works.
 

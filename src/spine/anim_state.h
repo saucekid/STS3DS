@@ -40,11 +40,15 @@ public:
     TrackEntry* addAnimation(const char* name, bool loop, float delay);
     void update(float delta);
     void apply(Skeleton& sk);
+    // For a step that is not drawn: the clock and the events as apply() has them, the skeleton left as it is. False (and
+    // nothing done) while a crossfade, a queued or an ending animation needs the pose itself.
+    bool pass();
     const TrackEntry* current() const { return track.get(); }
 
 private:
     std::shared_ptr<TrackEntry> track;
     void setCurrent(std::shared_ptr<TrackEntry> e);
+    void passEvents(TrackEntry& cur, float time);
 };
 
 } // namespace spine

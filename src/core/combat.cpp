@@ -1252,7 +1252,9 @@ void openHandPick(Combat& c, const std::vector<Card*>& from, int need, const cha
 }
 bool takePicks(Combat& c, std::vector<Card*>& out) {
     if (!c.choice.answered) return false;
-    out = c.choice.picked; c.choice = Combat::Choice(); return true;
+    out = c.choice.picked;
+    if (c.choice.need > 0 && (int)out.size() > c.choice.need) out.resize(c.choice.need);   // numCardsToSelect: the most there can be
+    c.choice = Combat::Choice(); return true;
 }
 // MakeTempCardIn*Action's constructor and its ShowCardAndAddTo*Effect each upgrade the card (the second does nothing but
 // to Searing Blow)
@@ -1332,7 +1334,7 @@ struct DiscardAction : Action {
             for (Card* k : c.hand) k->applyPowers(c);
             return;
         }
-        if (!isRandom) { openHandPick(c, c.hand, amount, "Discard"); opened = true; isDone = false; return; }
+        if (!isRandom) { openHandPick(c, c.hand, amount, tr("Discard")); opened = true; isDone = false; return; }
         for (int i = 0; i < amount; i++) manualDiscard(c, c.hand[c.rng->cardRandomRng.random((int32_t)c.hand.size() - 1)]);
     }
 };
@@ -1373,7 +1375,7 @@ struct ArmamentsAction : Action {
         if (cannot.size() == c.hand.size()) return;
         if (c.hand.size() - cannot.size() == 1) { for (Card* k : c.hand) if (k->canUpgrade()) { upgradeInCombat(c, k); return; } }
         for (Card* k : cannot) removeFromHand(c, k);        // hand.group.removeAll(cannotUpgrade)
-        if (c.hand.size() > 1) { openHandPick(c, c.hand, 1, "Upgrade"); opened = true; isDone = false; return; }
+        if (c.hand.size() > 1) { openHandPick(c, c.hand, 1, tr("Upgrade")); opened = true; isDone = false; return; }
         if (c.hand.size() == 1) { upgradeInCombat(c, c.hand.back()); for (Card* k : cannot) c.hand.push_back(k); }
     }
 };
@@ -1400,7 +1402,7 @@ struct DualWieldAction : Action {
             for (Card* k : c.hand) if (ok(k)) { for (int i = 0; i < dupe; i++) c.addToTop(makeTempCopyInHandAction(*k)); return; }
         }
         for (Card* k : cannot) removeFromHand(c, k);
-        if (c.hand.size() > 1) { openHandPick(c, c.hand, 1, "Duplicate"); opened = true; isDone = false; return; }
+        if (c.hand.size() > 1) { openHandPick(c, c.hand, 1, tr("Duplicate")); opened = true; isDone = false; return; }
         if (c.hand.size() == 1) {
             for (int i = 0; i < dupe; i++) c.addToTop(makeTempCopyInHandAction(*c.hand.back()));
             for (Card* k : cannot) c.hand.push_back(k);

@@ -21,6 +21,7 @@ struct Script {
     std::unique_ptr<spine::AnimationStateData> sd;
     std::unique_ptr<spine::AnimationState> st;
     spine::TrackEntry* last = nullptr;
+    bool half = false; int fired = 0, passed = 0;   // half: every other step passed over, as a step that is not drawn (pace.h)
     void parse(const std::string& text) {
         std::stringstream ss(text); std::string c;
         while (std::getline(ss, c, ',')) {
@@ -42,8 +43,9 @@ struct Script {
                 else if (t[0] == "ets" && last) last->timeScale = std::stof(t[1]);
             }
             st->update(1 / 60.0f);
-            st->apply(sk);
-            sk.finish();
+            if (half && (frame & 1) && frame != upto && st->pass()) passed++;
+            else { st->apply(sk); sk.finish(); }
+            fired += st->fired;
         }
     }
 };
@@ -69,7 +71,7 @@ int main(int argc, char** argv) {
     float worst = 0; std::string worstWhere;
     std::map<std::string, float> worstPer, badSlots;
     size_t di = 0; float t = 0;
-    std::unique_ptr<Script> script; int scripts = 0;
+    std::unique_ptr<Script> script, twin; std::unique_ptr<spine::Skeleton> twinSk; int scripts = 0, passed = 0; float twinWorst = 0;
     while (std::getline(g, line)) {
         if (line.empty()) continue;
         std::istringstream in(line.substr(2));
@@ -100,6 +102,9 @@ int main(int argc, char** argv) {
                 script->st = std::make_unique<spine::AnimationState>(*script->sd);
                 cur->sk = std::make_unique<spine::Skeleton>(cur->data);   // fresh, stateful
                 cur->sk->setToSetupPose();
+                twin = std::make_unique<Script>(); twin->half = true; twin->parse(scriptText);
+                twin->sd = std::make_unique<spine::AnimationStateData>(cur->data); twin->st = std::make_unique<spine::AnimationState>(*twin->sd);
+                twinSk = std::make_unique<spine::Skeleton>(cur->data); twinSk->setToSetupPose();
                 anim = nullptr;
                 continue;
             }
@@ -108,7 +113,13 @@ int main(int argc, char** argv) {
             if (std::fabs(anim->duration - dur) > 0.002f) { std::printf("FAIL %s %s duration %.3f vs %.3f\n", dir.c_str(), animName.c_str(), anim->duration, dur); failures++; }
         } else if (tag == 'T') {
             in >> t;
-            if (script) script->run(*cur->sk, (int)t);
+            if (script) {
+                script->run(*cur->sk, (int)t);
+                passed -= twin->passed; twin->run(*twinSk, (int)t); passed += twin->passed;
+                const auto &a = cur->sk->world, &b = twinSk->world;
+                if (a.size() != b.size() || script->fired != twin->fired) { std::printf("FAIL %s t=%.0f: passing over steps: %zu vs %zu vertices, %d vs %d events\n", animName.c_str(), t, a.size() / 2, b.size() / 2, script->fired, twin->fired); failures++; }
+                else for (size_t i = 0; i < a.size(); i++) twinWorst = std::fmax(twinWorst, std::fabs(a[i] - b[i]));
+            }
             else cur->sk->pose(anim, t);
             di = 0; samples++;
         } else if (tag == 'D' && script && verbose) {
@@ -173,6 +184,8 @@ int main(int argc, char** argv) {
     if (verbose) for (auto& [k, v] : worstPer) std::printf("  %-28s worst %.3f\n", k.c_str(), v);
     std::printf("spine: %d samples, %d attachments, %d vertices vs the game's runtime; worst %.3f units (%s), %d over 1.5; uv worst %.5f\n",
                 samples, attachments, vertices, worst, worstWhere.c_str(), bad, uvErr);
+    std::printf("spine: %d steps passed over, worst %.3f units from every step posed\n", passed, twinWorst);
+    if (twinWorst > 1.5f || !passed) failures++;
     if (failures || bad || uvBad) { std::printf("spine: FAILED\n"); return 1; }
     return 0;
 }

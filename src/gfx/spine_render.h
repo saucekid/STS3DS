@@ -27,6 +27,7 @@ const SpineAsset* spineAsset(const char* name);
 // frame while nothing moves, gives one that is ready its texture. spineAsset takes over whatever is not done yet.
 void spinePrefetch(const char* name);
 void spinePump();
+bool spineReading();              // the worker still has some to read
 const char* spineLastFail();     // dev: the step the last failed spineAsset stopped at (nullptr once one loads)
 
 struct SpineTint { float r = 1, g = 1, b = 1, a = 1; float flash = 0; float fr = 1, fg = 1, fb = 1;

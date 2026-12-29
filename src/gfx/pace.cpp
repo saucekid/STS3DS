@@ -7,7 +7,7 @@ namespace pace {
 bool dry = false, old = false, stale = false;
 void (*stateNow)() = nullptr;
 #if defined(STS3DS_DEV)
-double ms[3] = {}; int n[2] = {};                // dev: the time in drawn steps, in the others, and waiting; how many of each
+double ms[3] = {}; int n[2] = {}, force = 0;     // dev: the time in drawn steps, in the others, and waiting; how many of each
 #endif
 int rate = 1;
 namespace {
@@ -52,6 +52,9 @@ void step() {
     { const u64 t = svcGetSystemTick(); static u64 t0 = 0; static bool was = false;
       if (t0) { ms[was] += (t - t0 - (was ? 0 : g_wait)) / 268111.856; n[was]++; if (!was) ms[2] += g_wait / 268111.856; }
       t0 = t; was = old && g_owed > 0; }
+#endif
+#if defined(STS3DS_DEV)
+    if (force) { static int f = 0; dry = ++f % (force + 1) != 0; if (!dry) { g_start = svcGetSystemTick(); g_wait = 0; } return; }   // dev: `dry=N`: N steps undrawn for each drawn
 #endif
     dry = old && g_owed > 0;
     if (dry) g_owed--; else { g_start = svcGetSystemTick(); g_wait = 0; }
