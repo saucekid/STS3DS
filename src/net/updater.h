@@ -3,7 +3,7 @@
 // the main menu, fetched and installed when the player asks for it. Only an installed game (.cia) can take one.
 #include "net.h"
 namespace updater {
-enum State { OFF, LOOKING, SAME, NEWER, REBUILD, GETTING, PLACING, DONE, FAILED };   // REBUILD: newer, but its art is packed another way: the builder's turn
+enum State { OFF, LOOKING, SAME, NEWER, REBUILD, GETTING, PLACING, DONE, FAILED, WAITS };   // WAITS: it is installed already, but this is still the old program; REBUILD: newer, but its art is packed another way: the builder's turn
 State state();
 void look();                                      // once; later calls do nothing
 void get();                                       // NEWER or FAILED

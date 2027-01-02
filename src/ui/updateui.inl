@@ -4,9 +4,9 @@
 // UpgradeShineEffect ends it. The cards are romfs:/frames.bin's pieces round the title's painting, loaded while this is open.
 C2D_SpriteSheet upArt[5] = {}; bool upTried = false;          // the back, then common and rare: frame, banner
 float upA = 0, upIn = 0, upW = 0, upP = 0, upEnd = -1, upArrow = 0; int upHits = 0;   // shown, entering, at work, the share done, after the end, struck
-#ifdef STS3DS_DEV                                               // dev upd=1: a made-up one (2: needs a full build, 3: breaks off on the way)
+#ifdef STS3DS_DEV                                               // dev upd=1: a made-up one (2: needs a full build, 3: breaks off on the way, 4: installed already)
 float upFake = -1;
-updater::State upNow() const { if (!dev::upd) return updater::state(); if (dev::upd == 2) return updater::REBUILD; if (upFake < 0) return updater::NEWER;
+updater::State upNow() const { if (!dev::upd) return updater::state(); if (dev::upd == 2) return updater::REBUILD; if (dev::upd == 4) return updater::WAITS; if (upFake < 0) return updater::NEWER;
     return dev::upd == 3 && upFake > 2 ? updater::FAILED : upFake < 4 ? updater::GETTING : upFake < 6 ? updater::PLACING : updater::DONE; }
 int upMille() const { return !dev::upd ? (int)net::permille : upFake < 4 ? (int)(upFake * 250) : (int)((upFake - 4) * 500); }
 const char* upNew() const { return dev::upd ? "1.2.0" : updater::newest(); }
@@ -41,7 +41,7 @@ void upTick() {
 #endif
     {
         if (u == updater::OFF && activated && state == MENU) updater::look();
-        if (!upSeen && state == MENU && slider <= 0 && blackT <= 0 && pressAt < 0 && (u == updater::NEWER || u == updater::REBUILD)) { upSeen = true; setButtons(); upOpen(); }
+        if (!upSeen && state == MENU && slider <= 0 && blackT <= 0 && pressAt < 0 && (u == updater::NEWER || u == updater::REBUILD || u == updater::WAITS)) { upSeen = true; setButtons(); upOpen(); }
     }
     const bool on = state == UPDATE, work = on && upWorks();
     if (on && !upTried) upLoad();
@@ -62,7 +62,7 @@ void upTick() {
 }
 void upInput(u32 down, u32 up, u32 held, int px, int py) {
     if (upWorks()) return;
-    const bool two = upNow() != updater::REBUILD; auto go = [&](bool yes) { sfx::play("UI_CLICK_1"); if (yes && two) upGet(); else state = MENU; };
+    const bool two = upNow() != updater::REBUILD && upNow() != updater::WAITS; auto go = [&](bool yes) { sfx::play("UI_CLICK_1"); if (yes && two) upGet(); else state = MENU; };
     if (down & KEY_TOUCH) pressAt = two && onYes(px, py) ? 1 : (two ? onNo(px, py) : std::fabs(px - 160) < 42 && std::fabs(py - 176) < 18) ? 0 : -1;
     if (held & KEY_TOUCH) { lastX = px; lastY = py; }
     if ((up & KEY_TOUCH) && pressAt >= 0) { const int p = pressAt; pressAt = -1; if (!two || (p ? onYes(lastX, lastY) : onNo(lastX, lastY))) go(p); return; }
@@ -126,8 +126,9 @@ void upBottom(float z) {
     }
     std::string t;
     if (u == updater::REBUILD) t = tr("This one needs a new full build: make it with the newest STS3DS Builder.");
+    else if (u == updater::WAITS) t = tr("This version is installed. Close the game, then open it again from the HOME Menu.");
     else if (u == updater::FAILED) t = netWhy(updater::why());
     else t = tr("A new version is out. It takes a moment to install, then the game starts again.");
     const std::string title = std::string(tr("Update")) + " " + upNew();
-    deleteBottom(z, title.c_str(), t.c_str(), u == updater::FAILED ? tr("Try again") : tr("Update"), tr("Later"), u == updater::REBUILD ? 1 : 2);
+    deleteBottom(z, title.c_str(), t.c_str(), u == updater::FAILED ? tr("Try again") : tr("Update"), tr("Later"), u == updater::REBUILD || u == updater::WAITS ? 1 : 2);
 }

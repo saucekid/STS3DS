@@ -44,7 +44,8 @@ def unpack(cia):
     c = open(cia, "rb").read(); al = lambda v: v + 63 & ~63
     h, _, _, cert, tik, tmd, meta, size = struct.unpack_from("<IHHIIIIQ", c); at = al(al(al(al(h) + cert) + tik) + tmd); u = lambda o: struct.unpack_from("<I", c, at + o)[0] * 0x200
     if c[at + 0x100:at + 0x104] != b"NCCH": sys.exit("update: no NCCH in the CIA")
-    if u(0x1B0) or u(0x1B4): sys.exit("update: it has a romfs")
+    if not 0 < u(0x1B4) <= 0x4000: sys.exit("update: its romfs has to be there, with one line in it: %d bytes" % u(0x1B4))
+    if c[at + 0x18F] & 2 or c[at + 0x400 + 0x4F] & 1: sys.exit("update: it is marked as using no romfs")
     ex = at + u(0x1A0); files = {}
     for i in range(8):
         n, o, s = struct.unpack_from("<8sII", c, ex + 16 * i)
@@ -62,6 +63,8 @@ def unpack(cia):
                 else: src -= 1; dst -= 1; o[dst] = o[src]
                 f = f << 1 & 255
         d = bytes(o)
+    for o in (0x400, 0x800):                                             # the exheader's and the access descriptor's: the game's own id, or a 3DS passes the update over
+        if struct.unpack_from("<Q", c, at + o)[0] >> 32 != 0x00040000: sys.exit("update: its exheader names %016x, not the game" % struct.unpack_from("<Q", c, at + o)[0])
     files[".code"] = d; return files, c
 
 def check(cia, assets, romfs, repo="."):

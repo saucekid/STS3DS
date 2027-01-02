@@ -12,6 +12,12 @@ constexpr char AT[] = "https://github.com/saucekid/STS3DS/releases/latest/downlo
 std::atomic<int> st{OFF}, err{net::NONE};
 char newest_[16] = "", note_[140] = "", url_[200] = ""; u32 size_ = 0; u8 sha_[32];
 int number(const char* s) { int a = 0, b = 0, c = 0; return std::sscanf(s, "%d.%d.%d", &a, &b, &c) == 3 ? a * 10000 + b * 100 + c : -1; }
+// The version of the installed update title, as its TMD has it (tools/words.py's stamp); 0 without one.
+int placed() {
+    u64 me = 0; AM_TitleEntry t = {}; if (R_FAILED(APT_GetProgramID(&me)) || R_FAILED(amInit())) return 0;
+    me |= 0xEull << 32; const Result r = AM_GetTitleInfo(MEDIATYPE_SD, 1, &me, &t); amExit(); return R_SUCCEEDED(r) ? t.version : 0;
+}
+int stamp(const char* s) { int a = 0, b = 0, c = 0; return std::sscanf(s, "%d.%d.%d", &a, &b, &c) == 3 ? (a * 10 + b) * 1024 + c + (a * 10 + b == 11 ? 8 : 0) : 1 << 30; }
 u64 layout() {                                    // how this game's art is packed (tools/words.py)
     u64 v = 0; if (FILE* f = std::fopen("romfs:/words.bin", "rb")) { if (std::fseek(f, 24, SEEK_SET) || std::fread(&v, 1, 8, f) != 8) v = 0; std::fclose(f); } return v;
 }
@@ -27,7 +33,7 @@ void lookJob(void*) {
         else if (!l.compare(0, 7, "layout ")) lay = std::strtoull(l.c_str() + 7, nullptr, 16);
         else if (!l.compare(0, 4, "cia ")) { unsigned long z = 0; have = std::sscanf(l.c_str(), "cia %lu %64s %199s", &z, h, url_) == 3 && z && z < (16u << 20) && std::strlen(h) == 64 && net::hex(h, sha_, 32); size_ = z; }
     }
-    st = number(newest_) <= number(VERSION) || !have ? SAME : layout() != lay ? REBUILD : NEWER;
+    st = number(newest_) <= number(VERSION) || !have ? SAME : layout() != lay ? REBUILD : placed() >= stamp(newest_) ? WAITS : NEWER;
 }
 bool ours() {                                     // the update of this very title
     u8 h[0x20], id[8] = {}; u64 me = 0, it = 0; FILE* f = std::fopen(TEMP, "rb"); if (!f) return false;

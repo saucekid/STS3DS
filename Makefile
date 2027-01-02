@@ -42,7 +42,7 @@ include $(DEVKITARM)/3ds_rules
 
 dev		?=	1
 # The port's version: three numbers, c below 1024. A code-only update must have a higher one than the game it goes on.
-VERSION		:=	1.1.1
+VERSION		:=	1.1.2
 TARGET		:=	sts3ds
 BUILD		:=	obj
 SOURCES		:=	src/platform src/net src/core src/content src/modding src/spine src/gfx src/audio src/game src/ui src/dev
@@ -210,13 +210,16 @@ cia: all
 		-DAPP_TITLE="STS3DS" -DAPP_PRODUCT_CODE=CTR-H-STSD -DAPP_UNIQUE_ID=0xB7E10
 
 # The code-only update: sts3ds-update.cia holds the program alone, without the game's words or files, and installs over a
-# player's own full game (built with words.bin in its romfs). `make dev=0 update`; VERSION says which one is newer.
+# player's own full game (built with words.bin in its romfs). Its exheader has to name the game's own id (TargetCategory):
+# with the update's the system refuses it and starts the old program. Its romfs is one line: without any, makerom marks
+# the program as using none, and it reads the game's. `make dev=0 update`; VERSION says which one is newer.
 update: $(BUILD)
 	@mkdir -p build/update && sed -e 's/3dsx\.ld%s/update.ld/' "$(DEVKITARM)/arm-none-eabi/lib/3dsx.specs" > build/update/update.specs
 	@$(PYTHON) -I tools/update_ld.py "$$(cygpath -m "$(DEVKITARM)")/arm-none-eabi/lib/3dsx.ld" build/update/update.ld
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile $(CURDIR)/build/update/code.elf
 	@$(PYTHON) tools/make_update.py build/update/code.elf build/update/bare.elf "$(GAME_ASSETS)" && \
-	sed -e '/^RomFs:/,/^$$/d' -e 's/^  Category .*/  Category                : Patch/' $(RSF) > build/update/update.rsf && \
+	mkdir -p build/update/romfs && echo STS3DS > build/update/romfs/update.txt && \
+	sed -e 's/^  RootPath: romfs.*/  RootPath: build\/update\/romfs/' -e 's/^  Category .*/  Category                : Patch\n  TargetCategory          : Application/' $(RSF) > build/update/update.rsf && \
 	smdhtool --create "Slay the Spire" "STS3DS update" "sts3ds" "$(CTRULIB)/default_icon.png" build/update/update.smdh && \
 	"$(MAKEROM)" -f cia -o $(TARGET)-update.cia -elf build/update/bare.elf -rsf build/update/update.rsf -icon build/update/update.smdh -exefslogo -target t \
 		-ver $$($(PYTHON) tools/words.py --number) -DAPP_TITLE="STS3DS" -DAPP_PRODUCT_CODE=CTR-H-STSD -DAPP_UNIQUE_ID=0xB7E10
@@ -286,7 +289,7 @@ else
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 $(OFILES_SOURCES) : $(HFILES)
 $(OUTPUT).elf	:	$(OFILES)
-updater.o	:	$(TOPDIR)/Makefile
+updater.o proto.o	:	$(TOPDIR)/Makefile
 
 # the update's program: the same objects, one more that puts the words back, and .rodata where it can be written to
 ownwords.o : $(TOPDIR)/src/update/ownwords.cpp

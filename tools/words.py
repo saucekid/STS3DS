@@ -10,7 +10,10 @@ def version():
     """the Makefile's VERSION; in the builder, that of the program it holds (make_exe.py leaves it beside the tools)"""
     here = os.path.dirname(os.path.abspath(__file__)); p = os.path.join(here, "version.txt")
     return open(p).read().strip() if os.path.exists(p) else re.search(r"^VERSION\s*:=\s*(\d+\.\d+\.\d+)", open(os.path.join(here, "..", "Makefile"), encoding="utf8").read(), re.M)[1]
-def stamp(): a, b, c = map(int, version().split(".")); return (a * 10 + b) * 1024 + c   # which build is newer, and the update title's own version
+def stamp():
+    a, b, c = map(int, version().split(".")); c += 8 * ((a, b) == (1, 1))   # (1.1.1 went out as 1, and its rebuilds as up to 9)
+    if c > 15: sys.exit("words: the last number of VERSION is too high: makerom drops bits 4 to 9 of a title version")
+    return (a * 10 + b) * 1024 + c   # which build is newer, and the update title's own version
 ART = 1                                              # goes up when an update's program needs files an older full build doesn't have
 def fnv(s, h=14695981039346656037):
     for c in s: h = (h ^ c) * 1099511628211 & 0xFFFFFFFFFFFFFFFF

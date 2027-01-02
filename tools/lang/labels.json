@@ -1287,6 +1287,18 @@
   "ukr": "Вийшла нова версія. Після короткого встановлення гра перезапуститься.",
   "gre": "Βγήκε νέα έκδοση. Εγκαθίσταται σε λίγο και το παιχνίδι ξαναρχίζει."
  },
+ "This version is installed. Close the game, then open it again from the HOME Menu.": {
+  "fra": "Cette version est installée. Fermez le jeu, puis relancez-le depuis le menu HOME.",
+  "deu": "Diese Version ist installiert. Schließe das Spiel und starte es neu im HOME-Menü.",
+  "ita": "Questa versione è installata. Chiudi il gioco e riaprilo dal menu HOME.",
+  "spa": "Esta versión está instalada. Cierra el juego y ábrelo de nuevo desde el menú HOME.",
+  "ptb": "Esta versão está instalada. Feche o jogo e abra de novo pelo menu HOME.",
+  "pol": "Ta wersja jest zainstalowana. Zamknij grę i otwórz ją ponownie z menu HOME.",
+  "tur": "Bu sürüm yüklü. Oyunu kapat, sonra HOME menüsünden yeniden aç.",
+  "rus": "Эта версия установлена. Закройте игру и откройте её снова из меню HOME.",
+  "ukr": "Ця версія встановлена. Закрийте гру й відкрийте її знову з меню HOME.",
+  "gre": "Αυτή η έκδοση εγκαταστάθηκε. Κλείσε το παιχνίδι και άνοιξέ το ξανά από το μενού HOME."
+ },
  "Starting again...": {
   "fra": "Redémarrage...",
   "deu": "Neustart...",
