@@ -42,17 +42,17 @@ Remap the buttons in Settings → Input Settings.
 
 ## Builder
 
-`STS3DS-Builder.exe` makes the 3DS files from your own copy of the game. Windows only, nothing else to install.
+`STS3DS-Builder.exe` makes the 3DS files from your own copy of the game. You need Windows and Slay the Spire 2.3.4 from Steam or GOG.
 
-1. Download `STS3DS-Builder.exe` from the [releases page](https://github.com/saucekid/STS3DS/releases) (not *Source code*, which needs Python and more set up) and open it. It looks for your Steam or GOG copy of Slay the Spire (version 2.3.4); press Browse if it misses it.
-2. Choose where to save the files.
-3. Press **Build** and wait about ten minutes. It needs around 1.5 GB of free space while it works.
+1. Download `STS3DS-Builder.exe` from the [releases page](https://github.com/saucekid/STS3DS/releases) and open it. It should find your game. If not, press Browse.
+2. Pick a folder for the files, with about 1.5 GB free.
+3. Press **Build** and wait about ten minutes.
 
-You get `sts3ds.cia` to install, and `sts3ds.3dsx` for the Homebrew Launcher (goes in `/3ds/sts3ds/`). Your game is only read, never changed.
+Install `sts3ds.cia`, or put `sts3ds.3dsx` in `/3ds/sts3ds/` for the Homebrew Launcher. Don't share either one, they have game files in them.
 
-The exe isn't signed, so Windows may warn about an unknown publisher. It contains no game files, but the files it makes do: keep those to yourself.
+Windows may warn you about the exe because it isn't signed.
 
-To make the exe itself, [build from source](#build-from-source) first and set `PYCGFX` to a copy of pycgfx (it makes the HOME Menu logo):
+To make the exe yourself, [build from source](#build-from-source), set `PYCGFX` to a copy of pycgfx, and run:
 
 ```
 pip install -r tools/builder/requirements.txt
@@ -67,16 +67,7 @@ You can also install `sts3ds-update.cia` from the [releases page](https://github
 
 ## PC mods
 
-The easy way is in the game: **Mods** in the main menu, then **Workshop**. It lists the mods in the [workshop repository](https://github.com/saucekid/STS3DS-Workshop) and installs them. Turn mods on or off in the same place; X or the gear opens a mod's options.
-
-To convert one yourself you need the [source setup](#build-from-source):
-
-1. Drag the mod's `.jar` onto `tools/modconv/convert.cmd`.
-2. Copy the folder it makes in `build/mods/` to `/3ds/sts3ds/mods/` on the SD card.
-
-It converts cards, relics, potions, keywords, and the powers and actions they use, with BaseMod's event hooks, live card numbers, card modifiers, starting deck and relic changes, and saved relic data. New characters, monsters, events, orbs and screens, and patches to the PC game's own code, are not converted. Cards from a mod's own character go to the Ironclad (`--class green`, `blue` or `purple` for another). Anything it has to leave out is listed in the folder's `report.txt`, with the reason. Runs with such mods keep their own save and earn no achievements.
-
-Three mods that only patch the PC game are built into the port instead, and their files switch them on. They use your normal saves, and achievements stay on.
+Open **Mods** on the main menu and go to **Workshop** to install mods. You can turn them on and off in the same menu. These are on the [workshop](https://github.com/saucekid/STS3DS-Workshop) now:
 
 | Mod | By | What it does here |
 | --- | --- | --- |
@@ -84,7 +75,18 @@ Three mods that only patch the PC game are built into the port instead, and thei
 | [Ragdoll Physics](https://github.com/Cany0udance/RagdollPhysics) | Cany0udance | The dead are thrown, tumble and fall apart |
 | [SuperFastMode](https://github.com/Skrelpoid/SuperFastMode) | Skrelpoid | Fights run two or three times as fast |
 
-Libraries such as BaseMod and StSLib aren't needed. A folder made by the converter can hold code from the mod and from the game, so keep it to yourself. To share a mod, see the [workshop's page](https://github.com/saucekid/STS3DS-Workshop#sharing-a-mod).
+To convert a PC mod yourself, you need the [source setup](#build-from-source):
+
+1. Drag the mod's `.jar` onto `tools/modconv/convert.cmd`.
+2. Copy the folder it makes in `build/mods/` to `/3ds/sts3ds/mods/` on the SD card.
+
+Cards, relics, potions and keywords work, and so do parts of BaseMod. New characters, monsters, events, orbs and screens don't. `report.txt` in the folder lists what was left out.
+
+Cards from a mod's own character go to the Ironclad. Add `--class green`, `blue` or `purple` to pick someone else.
+
+Runs with converted mods have their own save and don't earn achievements. The three above use your normal save and still earn them.
+
+Don't share the converted folder, it can have game code in it. [Here's how to share a mod](https://github.com/saucekid/STS3DS-Workshop#sharing-a-mod).
 
 ## Build from source
 

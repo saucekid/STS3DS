@@ -289,7 +289,7 @@ void compTick(float dt) {
     compScroll += (compVel - compScroll) * 12.0f / 60;
     if (compKind == 0 && !libCards.empty() && (compMode == 0 || compMode == 1)) libStep();
     if (libGrow.size() != libCards.size()) libGrow.assign(libCards.size(), 0);
-    growTo(libGrow, s.buttonsMode ? libSel : -1);
+    growTo(libGrow, libSel);
     const bool one = (compMode == 1 && libSel >= 0) || (compMode == 2 && relSel >= 0) || (compMode == 3 && potSel >= 0);
     compPick = one ? std::min(1.0f, compPick + dt / 0.25f) : 0;
 }
@@ -386,7 +386,7 @@ void compBottom(float z) {
         for (size_t i = 0; i < libCards.size(); i++) {
             const float x = 4 + (i % 4) * 80.0f, y = kGridY + (i / 4) * 108.0f - compScroll;
             if (y > 240 || y + 105 < kGridY - 110 || i >= libArt.size() || libArt[i] <= 0) continue;
-            const bool foc = s.buttonsMode && (int)i == libSel;           // under the focus: a size up, as a hovered card is
+            const bool foc = (int)i == libSel;           // under the focus: a size up, as a hovered card is
             const float w = 72 + 12 * (i < libGrow.size() ? libGrow[i] : foc);
             if (!libFitOk[i]) { libFit[i] = fitCard(libCards[i], 72); libFitOk[i] = 1; }
             CardGrow grow(72, 84); g_growFit = &libFit[i]; drawCardFace(libCards[i], x - (w - 72) / 2, y - (w - 72) * 0.7f, z + 0.003f + (i % 4) * 0.004f + (foc ? 0.004f : 0), w, a * libArt[i]);

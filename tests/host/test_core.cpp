@@ -579,6 +579,12 @@ static void combatTests() {
       { std::unique_ptr<Combat> c(fight({"Lizard Tail"})); DamageInfo d(c->monsters[0].get(), 999, DamageType::HpLoss); c->player.damage(*c, d);
         CHECK(!c->player.isDead && c->player.currentHealth == c->player.maxHealth / 2 && c->relicCounter[0] == -2); }
       { std::unique_ptr<Combat> c(fight({"Meat on the Bone"})); c->player.currentHealth = 30; relicEndBattle(*c); CHECK(c->player.currentHealth == 42); }
+      // what a hit did to block, for its sound: BLOCK_ATTACK while some is left, BLOCK_BREAK with the last of it (decrementBlock)
+      for (int who = 0; who < 2; who++) { std::unique_ptr<Combat> c(fight({})); Monster* m = c->monsters[0].get(); Creature* to = who ? (Creature*)&c->player : m; Creature* by = who ? (Creature*)m : &c->player;
+        const int kinds = CombatEvent::BlockHeld | CombatEvent::BlockBroke;
+        auto hit = [&](int block, int dmg, DamageType ty) { to->currentBlock = block; c->events.clear(); DamageInfo d(by, dmg, ty); to->damage(*c, d); int f = -1; for (auto& e : c->events) if (e.kind == CombatEvent::Damage && e.who == to) f = e.flags & kinds; return f; };
+        CHECK(hit(10, 4, DamageType::Normal) == CombatEvent::BlockHeld); CHECK(hit(4, 4, DamageType::Normal) == CombatEvent::BlockBroke); CHECK(hit(3, 4, DamageType::Normal) == CombatEvent::BlockBroke);
+        CHECK(hit(0, 2, DamageType::Normal) == 0); CHECK(hit(10, 2, DamageType::HpLoss) == 0); }
       { std::unique_ptr<Combat> c(fight({"Calipers"})); c->player.currentBlock = 20; c->hand.clear(); c->endTurn(); c->settle();
         CHECK(c->player.currentBlock <= 5); }
       { std::unique_ptr<Combat> c(fight({"Ice Cream"})); c->hand.clear(); c->endTurn(); c->settle(); CHECK(c->energy == 6); }

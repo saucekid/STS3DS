@@ -3036,10 +3036,10 @@ struct Screen {
                   if (e.value > 0) d.shake = 14;
                   if (e.value > 0 && e.src != e.who && d.animY == 0) { d.motion = kStagger; d.animX = 0; d.animT = 0.3f; }   // useStaggerAnimation
                   // decrementBlock: block took some of it (MED shake; lines if block is left); StrikeEffect: the hit
-                  bool absorbed = d.lastBlock > 0 && !(e.flags & CombatEvent::NoNumber);
+                  const bool absorbed = e.flags & (CombatEvent::BlockHeld | CombatEvent::BlockBroke);
                   if (absorbed) {
                       screenShake(50);
-                      if (e.who->currentBlock > 0) { impactBurst(e.who, true); sfx::play("BLOCK_ATTACK"); }   // decrementBlock: block left
+                      if (e.flags & CombatEvent::BlockHeld) { impactBurst(e.who, true); sfx::play("BLOCK_ATTACK"); }   // decrementBlock: block left
                       else sfx::play("BLOCK_BREAK");                                                       // brokeBlock
                   }
                   // a hit weakened to nothing, with no block in its way, is a StrikeEffect too (damage 0)
@@ -9252,9 +9252,10 @@ struct Screen {
             bool chosen = viewPile == 5 && std::find(gsel.picked.begin(), gsel.picked.end(), gsel.offer[i]) != gsel.picked.end();
             // GridCardSelectScreen: a picked card glows until its confirmation is up; HandCardSelectScreen's leaves the hand
             // for the top screen (faded here). The one under the buttons' focus is a size up, as a hovered card is.
-            const bool foc = buttonsMode && (int)i == viewSel, left = chosen && gsel.fromHand;
-            const float w = 72 + 12 * (i < viewGrow.size() ? viewGrow[i] : foc), gx = x - (w - 72) / 2, gy = y - (w - 72) * 0.7f, z = 0.935f + (i % 4) * 0.004f + (foc ? 0.004f : 0);
+            const bool foc = (int)i == viewSel, left = chosen && gsel.fromHand;
+            const float w = 72 + 12 * (i < viewGrow.size() ? viewGrow[i] : foc), gx = x - (w - 72) / 2, gy = y - (w - 72) * 0.7f, z = foc ? 0.9505f : 0.935f + (i % 4) * 0.004f;   // the focused one over its neighbours, under Return
             if (chosen && !left && !(gsel.confirmUp && gsel.need == 1)) pickedGlow(v[i], gx + w / 2, gy + w * 0.7f, w, z - 0.001f, a);
+            if (foc && viewPile != 5) pickedGlow(v[i], gx + w / 2, gy + w * 0.7f, w, z - 0.001f, a);   // port: the one shown large above, tapped or under the buttons
             CardGrow grow(72, 84); drawCardFace(v[i], gx, gy, z, w, left ? a * 0.35f : a, viewPile == 5 && gsel.confirmUp && !chosen && !gsel.fromHand);
         }
         if (viewPile != 5) { returnButton(0.955f); return; }
@@ -11400,7 +11401,7 @@ struct Screen {
         selT = viewPile && viewSel >= 0 ? std::min(1.0f, selT + 1.0f / 60 / 0.25f) : 0;
         if (viewPile == 5 && gsel.confirmUp) { confT += 1.0f / 60; arrowT += 2.0f / 60; }
         if (viewPile == 5 && gsel.autoClose > 0 && --gsel.autoClose == 0) { gsel.confirmUp = true; gridConfirm(); }
-        growTo(viewGrow, buttonsMode ? viewSel : -1);
+        growTo(viewGrow, viewSel);
         for (float& r : viewRise) r = r < 0.32f ? 0 : ease::follow(r, 0, 6.0f / 60);   // cardLerpSnap: 6/s, snapping at 1 px
         if (viewPile == 6) {
             if (relicSel != popShown) {

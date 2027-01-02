@@ -298,9 +298,10 @@ void Creature::loseBlock(int amount) {
 
 // AbstractCreature.decrementBlock
 int Creature::decrementBlock(DamageInfo& info, int dmg) {
-    blockedShown = 0;
+    blockedShown = 0; blockTook = 0;
     if (info.type != DamageType::HpLoss && currentBlock > 0) {
         blockedShown = dmg > currentBlock ? currentBlock : dmg < currentBlock ? dmg : 0;   // BlockedNumberEffect's number
+        blockTook = dmg >= currentBlock ? CombatEvent::BlockBroke : CombatEvent::BlockHeld;
         if (dmg > currentBlock) { dmg -= currentBlock; loseBlock(); }
         else if (dmg == currentBlock) { dmg = 0; loseBlock(); }
         else { loseBlock(dmg); dmg = 0; }
@@ -373,7 +374,7 @@ void Player::damage(Combat& c, DamageInfo& info) {
                 for (Card* k : *pile) if (const CardHooks* h = findCardHooks(k->def->id)) if (h->tookDamage) h->tookDamage(c, *k);
             damagedThisCombat++;
         }
-        c.log(CombatEvent::Damage, this, dmg, blockedShown ? std::to_string(blockedShown) : std::string(), info.owner);
+        c.log(CombatEvent::Damage, this, dmg, blockedShown ? std::to_string(blockedShown) : std::string(), info.owner, blockTook);
         if (currentHealth < 0) currentHealth = 0;
         if (currentHealth <= maxHealth / 2.0f && !isBloodied) {
             isBloodied = true;
@@ -388,7 +389,7 @@ void Player::damage(Combat& c, DamageInfo& info) {
             isDead = true; if (currentBlock > 0) loseBlock(); c.log(CombatEvent::Death, this, 0);
         }
     } else {   // AbstractPlayer.damage: "Blocked" when block took it (still up, or just broken), else a 0
-        c.log(CombatEvent::Damage, this, 0, blockedShown ? std::to_string(blockedShown) : std::string(), info.owner, hadBlock > 0 ? CombatEvent::ShowBlocked : 0);
+        c.log(CombatEvent::Damage, this, 0, blockedShown ? std::to_string(blockedShown) : std::string(), info.owner, (hadBlock > 0 ? CombatEvent::ShowBlocked : 0) | blockTook);
     }
 }
 
@@ -420,7 +421,7 @@ void Monster::damage(Combat& c, DamageInfo& info) {
     // "Blocked" if it took the last block, else a 0
     // (the option on: that hit shows "Blocked" too, AllBlocked)
     int shown = dmg > 0 ? 0 : weakenedToZero && currentBlock == 0 ? (hadBlock > 0 ? CombatEvent::ShowBlocked : 0) : CombatEvent::NoNumber | CombatEvent::AllBlocked;
-    c.log(CombatEvent::Damage, this, dmg, blockedShown ? std::to_string(blockedShown) : std::string(), info.owner, shown);
+    c.log(CombatEvent::Damage, this, dmg, blockedShown ? std::to_string(blockedShown) : std::string(), info.owner, shown | blockTook);
     if (currentHealth <= 0) {
         overHit = over; die(c);
         if (c.areMonstersBasicallyDead()) {             // cleanCardQueue

@@ -42,7 +42,7 @@ include $(DEVKITARM)/3ds_rules
 
 dev		?=	1
 # The port's version: three numbers, c below 1024. A code-only update must have a higher one than the game it goes on.
-VERSION		:=	1.1.0
+VERSION		:=	1.1.1
 TARGET		:=	sts3ds
 BUILD		:=	obj
 SOURCES		:=	src/platform src/net src/core src/content src/modding src/spine src/gfx src/audio src/game src/ui src/dev

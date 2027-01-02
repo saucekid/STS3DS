@@ -163,6 +163,7 @@ struct Creature {
     bool isDying = false, isDead = false, halfDead = false, isEscaping = false;
     int lastDamageTaken = 0;
     int overHit = 20;                              // display only (ragdoll.h): how far the hit that killed it went past its health, up to 50; 20 without one
+    int blockTook = 0;                             // display only: CombatEvent::BlockHeld or BlockBroke, what the last hit did to the block
     int blockedShown = 0;                          // display only: the block a hit took, when SHOW_DMG_BLOCK would show it
     std::vector<std::unique_ptr<Power>> powers;     // kept stable-sorted by priority, like Collections.sort
     virtual ~Creature() = default;
@@ -520,7 +521,8 @@ struct CombatEvent { enum Kind : uint8_t { Damage, Block, PowerApplied, PowerRem
                      enum Flags : int { Stacked = 1, Debuff = 2, ShowBlocked = 4, NoNumber = 8,
                                          Shout = 16, TextAbove = 32, CreatureText = 64,
                                          RegenTint = 128,
-                                         AllBlocked = 256 };   // Damage: block took all of it (the Blocked Damage option shows "Blocked"); text = the BlockedNumberEffect number   // Heal: RegenAction's CHARTREUSE tint on the target   // Talk: ShoutAction / TextAboveCreatureAction
+                                         AllBlocked = 256, BlockHeld = 512, BlockBroke = 1024 };   // Held, Broke: decrementBlock, some block left or none
+                       // Damage: block took all of it (the Blocked Damage option shows "Blocked"); text = the BlockedNumberEffect number   // Heal: RegenAction's CHARTREUSE tint on the target   // Talk: ShoutAction / TextAboveCreatureAction
                      int flags = 0; };
 
 enum class PlayerClass : uint8_t;   // core/character.h
