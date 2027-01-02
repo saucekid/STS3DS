@@ -24,6 +24,7 @@ void setUnlockLevels(const int levels[kClassCount]);
 void unlockEverything();                                    // Settings.treatEverythingAsUnlocked
 bool isCardLocked(const char* id);
 bool isRelicLocked(const char* id);
+void bumpUnlockEpoch();
 int unlockEpoch();                                          // changes whenever the locks do (cached pools rebuild)
 
 // DeathScreen's order for a character's unlock at a run's end: the Silent after any run, the Defect after one with the

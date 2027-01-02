@@ -81,7 +81,7 @@ void stripsTop(float z, float a, int lit = -1) {
         C2D_DrawRectangle(x, 150, z + 0.001f, 100, 90, C(0, 0, 0, 0), C(0, 0, 0, 0), C(0, 0, 0, (u8)(235 * ta)), C(0, 0, 0, (u8)(235 * ta)));
         if (lit == i) for (int e = 0; e < 2; e++) C2D_DrawRectSolid((e ? x + 98 : std::max(x, 0.0f)) - (e && i == 3 ? 3 : 0), 0, z + 0.001f, 2, 240, al(kGold, ta * 0.8f));
         if (lock) { C2D_ImageTint lt; C2D_AlphaImageTint(&lt, ta); drawCentred(img(g_ftue, spr::ftue::lock), x + 50, 128, z + 0.002f, 0, &lt, 0.9f, 0.9f); }
-        ringMid(F_BODY, spr::kCharName[i], x + 50, 204, z + 0.002f, al(lock ? C(150, 150, 150) : kGold, ta), 1, kRingDark);
+        ringMid(F_BODY, s.mintyName((PlayerClass)i, spr::kCharName[i], false), x + 50, 204, z + 0.002f, al(lock ? C(150, 150, 150) : kGold, ta), 1, kRingDark);
         char b[80] = ""; const PlayerClass c = (PlayerClass)i; const int w = charstat::get("WIN_COUNT", c), d = charstat::get("LOSE_COUNT", c);
         if (lock) std::snprintf(b, sizeof b, "%s", tr("Locked"));
         else if (w > 0) std::snprintf(b, sizeof b, tr("Ascension %d"), ascMax(c));

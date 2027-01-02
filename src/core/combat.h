@@ -48,6 +48,31 @@ const char* stanceId(Stance s);                         // STANCE_ID: "Neutral",
 // ---- Powers ---------------------------------------------------------------------------------------------------
 // One class per power, virtual hooks named as in AbstractPower. The card-aware overloads of the original default
 // to the plain ones, so a single hook with an optional card covers both.
+struct Power; struct Card; struct Monster; struct DamageInfo; struct PotionDef;
+// What converted mods are told of, where BaseMod tells them (src/modding sets these; null without a mod that listens)
+enum class CardNum : uint8_t { BaseDamage, Damage, DamageFinal, BaseBlock, Block, BlockFinal, BaseMagic };
+enum class CardEv : uint8_t { BattleStart, Use, OtherPlayed, Played, Drawn, Exhausted, Retained, TurnEnd, Reset, Applied, Calculated };
+struct ModHooks {
+    void (*battleStart)(Combat&) = nullptr, (*recharged)(Combat&) = nullptr, (*turnStart)(Combat&) = nullptr, (*turnStartPostDraw)(Combat&) = nullptr, (*powersModified)(Combat&) = nullptr;
+    void (*cardUsed)(Combat&, Card&) = nullptr, (*drawn)(Combat&, Card&) = nullptr, (*exhausted)(Combat&, Card&) = nullptr;
+    int (*damaged)(Combat&, int, DamageInfo&) = nullptr, (*loseBlock)(int) = nullptr, (*maxHp)(int) = nullptr;
+    bool (*monsterTurn)(Combat&, Monster&) = nullptr;       // false: it does nothing this turn
+    void (*powerApplied)(Combat&, Power&, Creature*, Creature*) = nullptr;
+    void (*potion)(Combat&, const PotionDef*, bool) = nullptr;   // being drunk or thrown; true: it was
+    void (*potionGot)(Combat&, const PotionDef*) = nullptr;
+    bool (*potionUse)(Combat&, const PotionDef&, Monster*) = nullptr; int (*potionUsable)(const Combat&, const PotionDef&, bool outside) = nullptr;   // a mod's own potion; false, -1: it isn't one
+    // the modifiers put on cards (AbstractCardModifier): on a number of the card's, at what happens to it, on whether it can be played, on a copy
+    float (*cardNumber)(Combat&, Card&, float, Monster*, CardNum) = nullptr;
+    void (*cardEvent)(Combat&, Card&, CardEv, void*) = nullptr;
+    bool (*cardPlayable)(Combat&, const Card&) = nullptr;
+    void (*cardCopied)(Combat&, const Card&, Card&) = nullptr;
+};
+extern ModHooks modHooks;
+inline int modMaxHp(int n) { return modHooks.maxHp ? modHooks.maxHp(n) : n; }   // a change of the player's max HP (a loss below 0), as the mods leave it
+void raiseMaxHp(int& maxHp, int& hp, int n);          // by a modMaxHp, which can have turned it into a loss
+void gainMaxHp(Combat& c, int n);                     // AbstractCreature.increaseMaxHp on the player: the heal with it
+extern void (*combatGone)(Combat*);
+extern void (*powerGone)(const Power*);               // told of each that goes, while mods are in (src/modding)
 struct Power {
     std::string id;
     Creature* owner = nullptr;
@@ -57,7 +82,7 @@ struct Power {
     bool isTurnBased = false;
     bool canGoNegative = false;
     int misc = 0;                                       // a second number some powers keep (Combust's HP loss)
-    virtual ~Power() = default;
+    virtual ~Power() { if (powerGone) powerGone(this); }
 
     virtual void stackPower(Combat&, int n) { if (amount != -1) amount += n; }
     virtual void reducePower(Combat&, int n) { amount = amount - n <= 0 ? 0 : amount - n; }
@@ -137,6 +162,7 @@ struct Creature {
     int currentHealth = 0, maxHealth = 0, currentBlock = 0, gold = 0;
     bool isDying = false, isDead = false, halfDead = false, isEscaping = false;
     int lastDamageTaken = 0;
+    int overHit = 20;                              // display only (ragdoll.h): how far the hit that killed it went past its health, up to 50; 20 without one
     int blockedShown = 0;                          // display only: the block a hit took, when SHOW_DMG_BLOCK would show it
     std::vector<std::unique_ptr<Power>> powers;     // kept stable-sorted by priority, like Collections.sort
     virtual ~Creature() = default;
@@ -248,10 +274,10 @@ struct Card {
     bool hasEnoughEnergy(Combat&) const;
     bool freeToPlay(const Combat&) const;      // freeToPlayOnce, or an Attack under Swivel's FreeAttackPower
     bool canUse(Combat&, Monster* m) const;
+    void applyPowersBase(Combat&);             // AbstractCard's own, without the card's override (what super.applyPowers() is)
+    void calculateCardDamageBase(Combat&, Monster* m);
+    bool canUseBase(Combat&, Monster* m) const;
     void applyPowersToBlock(Combat&);          // AbstractCard.applyPowersToBlock (Halt's own applyPowers calls it twice)
-private:
-    void applyPowersPlain(Combat&);
-    void calculateCardDamagePlain(Combat&, Monster*);
 };
 
 // What a card does when played (the original's use()). Registered per card id by src/content.
@@ -274,6 +300,11 @@ struct CardHooks {
     void (*onMake)(Combat&, Card&) = nullptr;                   // the constructor's configureCostsOnNewCard (Force Field)
     void (*onStanceChange)(Combat&, Card&) = nullptr;           // triggerExhaustedCardsOnStanceChange, in the discard pile (Flurry of Blows)
     void (*triggerOnScry)(Combat&, Card&) = nullptr;            // ScryAction, in the discard pile (Weave)
+    // a mod's own (src/modding): in the place of the whole method, which calls the ...Base one where its Java calls super's
+    void (*applyInstead)(Combat&, Card&) = nullptr;
+    void (*calcInstead)(Combat&, Card&, Monster*) = nullptr;
+    bool (*canUseInstead)(Combat&, const Card&, Monster*) = nullptr;
+    void (*onMoveToDiscard)(Combat&, Card&) = nullptr;
     void (*onRetained)(Combat&, Card&) = nullptr;               // RestoreRetainedCardsAction (Perseverance, Sands of Time)
 };
 void registerCardHooks(const char* id, CardHooks h);
@@ -481,6 +512,7 @@ struct CombatEvent { enum Kind : uint8_t { Damage, Block, PowerApplied, PowerRem
                                            // the Watcher's stance changed (onEnterStance): value = the new Stance, flags = the old
                                            StanceChange,
                                            DeckUpgrade   // Lesson Learned: value = the masterDeck index, text = the card id
+                                           , Downed      // port: the player at 0 HP, before what may save them
                                            } kind;   // port: the card in use leaves the screen: value = uuid; flags 0 a power (ShowCardAction), 1 a purge (ShowCardAndPoofAction)
                      //   // port: a monster's next move was rolled or set (the UI's next-turn forecast)   // player.gainGold (Hand of Greed): value = gold   // AbstractPower.flash(): text = id, value 1 with its sound, 0 without   // a potion into belt slot `value` (text: its id)   // ThoughtBubble over the player: text
                      const Creature* who; int value; std::string text; const Creature* src = nullptr;
@@ -494,6 +526,7 @@ struct CombatEvent { enum Kind : uint8_t { Damage, Block, PowerApplied, PowerRem
 enum class PlayerClass : uint8_t;   // core/character.h
 
 struct Combat {
+    Combat() = default; ~Combat() { if (combatGone) combatGone(this); } Combat(Combat&&) = default; Combat& operator=(Combat&&) = default;
     PlayerClass cls{};                            // the run's character (AbstractDungeon.player's class)
     int totalDiscardedThisTurn = 0;
     std::vector<Card*> drawnCards;                // DrawCardAction.drawnCards (Scrape's follow-up)

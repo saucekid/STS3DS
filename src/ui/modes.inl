@@ -7,6 +7,7 @@ void roomFade() {
     if (modOn(MOD_TERMINAL)) loseMaxHealth(1);
 }
 void loseMaxHealth(int n) {                                          // AbstractCreature.decreaseMaxHealth
+    n = -modMaxHp(-n);
     run.maxHp = std::max(1, run.maxHp - n); run.hp = std::min(run.hp, run.maxHp);
     if (c) { c->player.maxHealth = std::max(1, c->player.maxHealth - n); c->player.currentHealth = std::min(c->player.currentHealth, c->player.maxHealth); }
 }
@@ -30,6 +31,8 @@ std::vector<const char*> startRelics() {
     std::vector<const char*> v = {chr().relic}, gone;
     if (modOn(MOD_CURSED_RUN)) v = {"Cursed Key", "Darkstone Periapt", "Du-Vu Doll"};
     if (modOn(MOD_CHAOS)) v.push_back("Frozen Eye");
+    { std::vector<std::string> ids(v.begin(), v.end()); sts::modding::startingRelics(run.cls, ids);      // the mods' PostCreateStartingRelics
+      v.clear(); for (auto& s : ids) if (const RelicDef* d = findRelicDef(s.c_str())) v.push_back(d->id); }
     gone = v;
     if (modOn(MOD_SNECKO) || modOn(MOD_INCEPTION)) v.clear();         // setShouldKeepStarterRelic(false)
     for (auto [m, id] : std::initializer_list<std::pair<Mod, const char*>>{{MOD_SNECKO, "Snecko Eye"}, {MOD_INCEPTION, "Unceasing Top"}, {MOD_STARTER_DECK, "Busted Crown"}})
@@ -67,6 +70,9 @@ void addStartingDeck() {                                             // setupTri
     if (modOn(MOD_SHINY)) for (const CardDef* d : run.pools.rare) add(d->id);
     if (!modOn(MOD_DRAFT) && !modOn(MOD_CHIMERA) && !modOn(MOD_SEALED) && !modOn(MOD_SHINY) && !modOn(MOD_INSANITY))
         for (const char* id : chr().deck) if (id) add(id);
+    std::vector<std::pair<const CardDef*, int>> deck; for (auto& k : run.deck) deck.push_back({k.def, k.upgraded});
+    const auto was = deck; sts::modding::startingDeck(run.cls, deck);                                    // the mods' PostCreateStartingDeck
+    if (deck != was) { run.deck.clear(); for (auto& k : deck) { run.deck.push_back({k.first, (uint8_t)k.second}); seen::mark('C', k.first->id); } }
 }
 // ShowCardAndObtainEffects as a boss falls: Cursed Run's curse (cardRng) and Accursed's
 void bossCurses() {

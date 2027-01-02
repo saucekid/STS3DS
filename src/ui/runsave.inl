@@ -15,7 +15,7 @@
 // It goes when the run ends: a death, the act's end, or Abandon Run.
 enum { SAVE_ENTER_ROOM = 0, SAVE_POST_COMBAT = 1, SAVE_POST_NEOW = 2 };
 static std::string savePath(int slot, PlayerClass c) {
-    const std::string name = std::string(characterDef(c).id) + ".autosave";
+    const std::string name = modui::savePrefix() + characterDef(c).id + ".autosave";
     return slot <= 0 ? "sdmc:/3ds/sts3ds/" + name : "sdmc:/3ds/sts3ds/" + std::to_string(slot) + "_" + name;
 }
 static int saveSlot() { return g_profiles.def >= 0 ? g_profiles.def : 0; }
@@ -62,6 +62,7 @@ static std::vector<const RelicDef*> relicList(const std::vector<std::string>& v)
     std::vector<const RelicDef*> o; for (auto& s : v) if (const RelicDef* d = findRelicDef(s.c_str())) o.push_back(d); return o;
 }
 
+std::vector<const RelicDef*> relicDefs() const { std::vector<const RelicDef*> v; for (auto& r : run.relics) v.push_back(r.def); return v; }
 // ---- writing
 void saveRun(int type) {
     if (!run.active) return;
@@ -94,6 +95,7 @@ void saveRun(int type) {
       for (auto& rc : run.deck) d.push_back(std::string(rc.def->id) + "," + std::to_string(rc.upgraded) + "," + std::to_string(rc.bottle) + "," + std::to_string(rc.misc));
       m.list("deck", d); }
     { std::vector<std::string> r; for (auto& o : run.relics) r.push_back(std::string(o.def->id) + "," + std::to_string(o.counter)); m.list("relics", r); }
+    for (auto& e : sts::modding::saved(relicDefs())) m.put(e.first.c_str(), e.second);      // what the mods keep (CustomSavable, addSaveField)
     { std::vector<std::string> p; for (int i = 0; i < kMaxPotionSlots; i++) p.push_back(potions[i] ? potions[i]->id : ""); m.list("potions", p); }
     m.put("potion_mod", potionMod); m.put("potion_rng", potionRng.counter);
     m.put("card_rng", run.cardRng.counter); m.put("treasure_rng", run.treasureRng.counter); m.put("monster_rng", run.monsterRng.counter);
@@ -228,6 +230,7 @@ bool continueRun() {
     SaveMap m;
     if (!readSave(m)) return false;
     const u64 seed = (u64)std::strtoll(m.str("seed").c_str(), nullptr, 10);
+    sts::modding::newRun();
     run = RunState{}; death = DeathView();
     run.active = true; run.seed = seed;
     run.seedSet = m.num("seed_set") != 0; run.asc = (int)m.num("ascension"); run.secondBoss = m.num("second_boss") != 0;
@@ -254,6 +257,7 @@ bool continueRun() {
         if (const RelicDef* d = findRelicDef(s.substr(0, k).c_str())) run.relics.push_back({d, k == std::string::npos ? -1 : std::atoi(s.c_str() + k + 1)});
     }
     for (auto& e : m.kv) if (e.first == "fl") { FloorRecord f; if (readFloor(e.second, f)) run.path.push_back(f); }
+    sts::modding::loadSaved(relicDefs(), m.kv);
     run.pathDeck = histDeck(); run.pathRelics = histRelics();
     { auto p = m.items("potions"); for (int i = 0; i < kMaxPotionSlots; i++) potions[i] = i < (int)p.size() && !p[i].empty() ? findPotion(p[i].c_str()) : nullptr; }
     potionMod = (int)m.num("potion_mod");
@@ -303,6 +307,7 @@ bool continueRun() {
     anims.clear(); ghosts.clear(); shown.clear(); fx.clear(); spikes.clear(); cparts.clear(); cemits.clear();
     eventFight = false; eventRw.clear();
     freshCombat(seed);
+    tellMods(sts::modding::RunEvent::StartGame, true);
     roomless = true;
     randomizeScene();
     if (where == "neow") {                                   // isLoadingIntoNeow: NeowRoom(chose_neow_reward)

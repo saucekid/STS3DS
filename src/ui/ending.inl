@@ -363,7 +363,7 @@
             }
         } else {
             if (f.circleT < 0) { f.circleT = 0; f.animate = false; }
-            f.bgk = ease::lerp(f.bgk, 0, dt * 3);
+            f.bgk = ease::follow(f.bgk, 0, dt * 3);
             const float u = 1 - f.circleT / 5; f.off = 1200 * (u <= 0.5f ? 4 * u * u * u : 1 - 4 * (1 - u) * (1 - u) * (1 - u));   // Interpolation.pow3
         }
     }
@@ -465,7 +465,7 @@
             const int w = std::rand() % 101; if (w < 3) { p.s = w == 0 ? "H3110" : w == 1 ? "D00T D00T" : "<ERR0R>"; p.fixed = true; }
             vic.push_back(p);
         }
-        vicA = ease::lerp(vicA, 1, dt * 3);
+        vicA = ease::follow(vicA, 1, dt * 3);
         for (size_t i = 0; i < vic.size();) {
             VicFx& p = vic[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.t -= dt;
             if (p.t < 0) { vic.erase(vic.begin() + i); continue; }
@@ -476,7 +476,7 @@
             case 2: p.a = 0.9f * (p.t > h ? 1 - ease::fade((p.t - h) / h) : ease::fade(p.t / h)); break;
             default:
                 if (!p.fixed && (p.inc -= dt) < 0) { p.s += coin() ? '0' : '1'; p.inc = frand(0.1f, 0.4f); }
-                p.a = p.t < 1 ? 0.5f * ease::gdxBounceOut(p.t) : ease::lerp(p.a, 0.5f, dt * 3);
+                p.a = p.t < 1 ? 0.5f * ease::gdxBounceOut(p.t) : ease::follow(p.a, 0.5f, dt * 3);
             }
             i++;
         }

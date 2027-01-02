@@ -25,8 +25,8 @@ struct RelicDef {
     const char* desc;      // getUpdatedDescription as a template: {i} = DESCRIPTIONS[i], {.} = LocalizedStrings.PERIOD
     const char* landing;   // playLandingSFX's sound (RELIC_DROP_*)
 };
-extern const RelicDef kRelicDefs[];
-extern const int kRelicDefCount;
+extern const RelicDef* kRelicDefs;               // converted mods put a longer table in its place as the game starts (src/modding)
+extern int kRelicDefCount;
 const RelicDef* findRelicDef(const char* id);
 
 // Java's HashMap iteration order for keys put in this order into a new HashMap<String, V>() (default capacity 16,

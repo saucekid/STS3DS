@@ -270,6 +270,9 @@ struct EchoPower : BluePower {
         doubled++; flashIt(c); replayCard(c, k);
     }
 };
+} // namespace
+int echoDoubled(const Power* p) { return static_cast<const EchoPower*>(p)->doubled; }
+namespace {
 struct AmplifyPower : BluePower {
     AmplifyPower(Creature* o, int a) : BluePower("Amplify", o, a) {}
     void onUseCard(Combat& c, Card& k) override {

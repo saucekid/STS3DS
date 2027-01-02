@@ -1,0 +1,1 @@
+{"modid":"probe","name":"Probe","author_list":["STS3DS"],"description":"Writes down every event, for the tests.","version":"1.0.0","dependencies":["basemod"]}

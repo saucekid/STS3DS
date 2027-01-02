@@ -74,11 +74,7 @@ void useFeed(Combat& c, Card& card, Monster* m) {
         cc.log(CombatEvent::AttackFx, m, (int)AE::None, {}, &cc.player);
         m->damage(cc, in);
         if ((m->isDying || m->currentHealth <= 0) && !m->halfDead && !m->hasPower("Minion")) {
-            if (!blight(BL_FULL_BELLY)) {                    // increaseMaxHp(amount, false)
-                cc.player.maxHealth += amt;
-                int b = cc.player.currentHealth; cc.player.heal(cc, amt);
-                cc.log(CombatEvent::Heal, &cc.player, cc.player.currentHealth - b);
-            }
+            if (!blight(BL_FULL_BELLY)) gainMaxHp(cc, amt);  // increaseMaxHp(amount, false)
             if (m->id == "Donu") cc.achieve("DONUT");
         }
         if (cc.areMonstersBasicallyDead()) cc.clearPostCombatActions();

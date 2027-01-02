@@ -13,7 +13,7 @@ namespace sts {
 
 // The Ironclad's pool, PotionHelper.getPotions(IRONCLAD, false), in its order: getRandomPotion picks by index, so the
 // list is whole and ordered for potionRng to give the original's potions.
-const PotionDef kPotions[] = {
+static const PotionDef kOwnPotions[] = {
     {"BloodPotion",        PotionRarity::Common,   false, false, 20},
     {"ElixirPotion",       PotionRarity::Uncommon, false, false, 0},
     {"HeartOfIron",        PotionRarity::Rare,     false, false, 6},
@@ -59,14 +59,16 @@ const PotionDef kPotions[] = {
     {"StancePotion",       PotionRarity::Uncommon, false, false, 0},
     {"Ambrosia",           PotionRarity::Rare,     false, false, 2},
 };
-const int kPotionCount = sizeof kPotions / sizeof kPotions[0];
+const PotionDef* kPotions = kOwnPotions; int kPotionCount = sizeof kOwnPotions / sizeof kOwnPotions[0];
+bool (*potionAllowed)(const PotionDef*, PlayerClass) = nullptr;
 
 namespace {
 std::vector<const PotionDef*> g_potionList;
 void buildPotionList(PlayerClass cls) {
     g_potionList.clear();
     for (const char* id : characterDef(cls).potions) if (const PotionDef* p = findPotion(id)) g_potionList.push_back(p);
-    for (const PotionDef& p : kPotions) {                // the shared ones: not any class's own
+    for (int i = 0; i < kPotionCount; i++) {             // the shared ones: not any class's own
+        const PotionDef& p = kPotions[i]; if (potionAllowed && !potionAllowed(&p, cls)) continue;
         bool own = false;
         for (int k = 0; k < kClassCount && !own; k++)
             for (const char* id : characterDef((PlayerClass)k).potions) if (!std::strcmp(id, p.id)) own = true;
@@ -80,7 +82,7 @@ const PotionDef* potionAt(int i) { potionListSize(); return g_potionList[i]; }
 const PotionDef* getRandomPotion(StsRandom& rng) { return potionAt(rng.random((int32_t)(potionListSize() - 1))); }
 
 const PotionDef* findPotion(const char* id) {
-    for (const PotionDef& p : kPotions) if (!std::strcmp(p.id, id)) return &p;
+    for (int i = 0; i < kPotionCount; i++) if (!std::strcmp(kPotions[i].id, id)) return &kPotions[i];
     return nullptr;
 }
 
@@ -93,6 +95,7 @@ bool canUsePotion(const Combat& c, const PotionDef& p) { return canUsePotion(c) 
 bool canQueuePotion(const Combat& c, const PotionDef& p) {
     if (!std::strcmp(p.id, "FairyPotion")) return false;                       // only on death
     if (!c.inCombat || c.isBattleOver || c.turnHasEnded || c.outcome() != Combat::Outcome::Ongoing || c.player.isEscaping) return false;
+    if (modHooks.potionUsable) if (const int u = modHooks.potionUsable(c, p, false); u >= 0) return u;
     if (!std::strcmp(p.id, "SmokeBomb"))                                         // not from a boss or a Back Attack
         for (auto& m : c.monsters) if (m->hasPower("BackAttack") || m->type == EnemyType::Boss) return false;
     return true;
@@ -184,7 +187,7 @@ void obtainPotion(Combat& c, const PotionDef* p) {
     if (!p || !c.belt) return;
     int sozu = c.relicSlot("Sozu");
     if (sozu >= 0) { c.log(CombatEvent::RelicFlash, &c.player, sozu); return; }
-    for (int i = 0; i < c.beltSlots; i++) if (!c.belt[i]) { c.belt[i] = p; c.log(CombatEvent::PotionObtained, &c.player, i, p->id); return; }
+    for (int i = 0; i < c.beltSlots; i++) if (!c.belt[i]) { c.belt[i] = p; c.log(CombatEvent::PotionObtained, &c.player, i, p->id); if (modHooks.potionGot) modHooks.potionGot(c, p); return; }
 }
 
 const PotionDef* returnRandomPotion(StsRandom& rng, bool limited);
@@ -203,13 +206,17 @@ ActionPtr discoveryCardAction() { return std::make_unique<DiscoveryAction>(false
 
 bool canUsePotionOutside(const PotionDef& p, bool weMeetAgain) {
     if (weMeetAgain) return false;
+    if (modHooks.potionUsable) { static Combat none; if (const int u = modHooks.potionUsable(none, p, true); u >= 0) return u; }
     return !std::strcmp(p.id, "BloodPotion") || !std::strcmp(p.id, "Fruit Juice") || !std::strcmp(p.id, "EntropicBrew");
 }
 bool usePotionOutside(Combat& c, const PotionDef& p) {
+    if (modHooks.potion) modHooks.potion(c, &p, false);
+    struct Done { Combat& c; const PotionDef& p; bool ok = false; ~Done() { if (ok && modHooks.potion) modHooks.potion(c, &p, true); } } done{c, p};
     Player& pl = c.player; const int n = p.potency * (c.relicSlot("SacredBark") >= 0 ? 2 : 1);
     auto heal = [&](int amt) { int b = pl.currentHealth; pl.heal(c, amt); c.log(CombatEvent::Heal, &pl, pl.lastHeal); };
-    if (!std::strcmp(p.id, "BloodPotion")) heal((int)(pl.maxHealth * (n / 100.0f)));        // player.heal(maxHealth * pct)
-    else if (!std::strcmp(p.id, "Fruit Juice")) { if (!blight(BL_FULL_BELLY)) { pl.maxHealth += n; heal(n); } }               // increaseMaxHp(n, true)
+    if (modHooks.potionUse && modHooks.potionUse(c, p, nullptr)) c.settle();
+    else if (!std::strcmp(p.id, "BloodPotion")) heal((int)(pl.maxHealth * (n / 100.0f)));        // player.heal(maxHealth * pct)
+    else if (!std::strcmp(p.id, "Fruit Juice")) { if (!blight(BL_FULL_BELLY)) { const int g = modMaxHp(n); pl.maxHealth = std::max(1, pl.maxHealth + g); if (g > 0) heal(g); else pl.currentHealth = std::min(pl.currentHealth, pl.maxHealth); } }               // increaseMaxHp(n, true)
     else if (!std::strcmp(p.id, "EntropicBrew")) {
         int sozu = c.relicSlot("Sozu");
         if (sozu >= 0) c.log(CombatEvent::RelicFlash, &pl, sozu);                              // Sozu flashes, nothing comes
@@ -222,7 +229,7 @@ bool usePotionOutside(Combat& c, const PotionDef& p) {
     else return false;
     int toy = c.relicSlot("Toy Ornithopter");                                                  // onUsePotion out of combat
     if (toy >= 0) { c.log(CombatEvent::RelicFlash, &pl, toy); heal(5); }
-    return true;
+    done.ok = true; return true;
 }
 
 bool usePotion(Combat& c, const PotionDef& p, Monster* m) {
@@ -230,9 +237,11 @@ bool usePotion(Combat& c, const PotionDef& p, Monster* m) {
     if (p.targetRequired && (!m || m->isDeadOrEscaped())) return false;
     if (p.targetRequired && c.player.hasPower("Surrounded")) c.facePlayer(m);      // PotionPopUp.updateTargetMode
     Player& pl = c.player; const int n = p.potency * (c.relicSlot("SacredBark") >= 0 ? 2 : 1);   // AbstractPotion.getPotency: Sacred Bark doubles
+    if (modHooks.potion) modHooks.potion(c, &p, false);
     c.log(CombatEvent::PotionUsed, m ? (Creature*)m : &pl, 0, p.id);
     const char* id = p.id;
-    if (!std::strcmp(id, "Fire Potion")) c.addToBottom(damageAction(m, DamageInfo(&pl, n, DamageType::Thorns), AttackEffect::Fire));
+    if (modHooks.potionUse && modHooks.potionUse(c, p, m)) {}
+    else if (!std::strcmp(id, "Fire Potion")) c.addToBottom(damageAction(m, DamageInfo(&pl, n, DamageType::Thorns), AttackEffect::Fire));
     else if (!std::strcmp(id, "Explosive Potion")) {
         for (auto& mo : c.monsters) if (!mo->isDeadOrEscaped()) c.addToBottom(vfxAction(mo.get(), Vfx::ExplosionSmall, 0.1f));
         c.addToBottom(vfxAction(nullptr, Vfx::Wait, 0.5f));
@@ -323,10 +332,11 @@ bool usePotion(Combat& c, const PotionDef& p, Monster* m) {
     }
     else if (!std::strcmp(id, "Fruit Juice")) {
         // AbstractCreature.increaseMaxHp(amount, true): max HP up, then heal the same
-        if (!blight(BL_FULL_BELLY)) { pl.maxHealth += n; int b = pl.currentHealth; pl.heal(c, n); c.log(CombatEvent::Heal, &pl, pl.lastHeal); }
+        if (!blight(BL_FULL_BELLY)) { const int g = modMaxHp(n); pl.maxHealth = std::max(1, pl.maxHealth + g); if (g > 0) { pl.heal(c, g); c.log(CombatEvent::Heal, &pl, pl.lastHeal); } else pl.currentHealth = std::min(pl.currentHealth, pl.maxHealth); }
     }
     else return false;
     for (int i = 0; i < (int)c.relics.size(); i++) relicOnUsePotion(c, i);   // PotionPopUp: the relics' onUsePotion
+    if (modHooks.potion) modHooks.potion(c, &p, true);
     if (c.autoSettle) c.settle();
     return true;
 }

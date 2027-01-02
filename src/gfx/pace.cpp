@@ -9,7 +9,7 @@ void (*stateNow)() = nullptr;
 #if defined(STS3DS_DEV)
 double ms[3] = {}; int n[2] = {}, force = 0;     // dev: the time in drawn steps, in the others, and waiting; how many of each
 #endif
-int rate = 1;
+int rate = 1, extra = 0;
 namespace {
 constexpr double kVbl = 268111856.0 / 59.8261;   // ticks a refresh
 u64 g_last = 0, g_start = 0, g_wait = 0, g_sync = 0;   // the last drawn frame's end; this one's start, its wait for the screen, and when that ended
@@ -56,6 +56,10 @@ void step() {
 #if defined(STS3DS_DEV)
     if (force) { static int f = 0; dry = ++f % (force + 1) != 0; if (!dry) { g_start = svcGetSystemTick(); g_wait = 0; } return; }   // dev: `dry=N`: N steps undrawn for each drawn
 #endif
+    static int more = 0;
+    if (more > extra) more = extra;
+    if (more > 0) { more--; dry = true; return; }
+    more = extra;
     dry = old && g_owed > 0;
     if (dry) g_owed--; else { g_start = svcGetSystemTick(); g_wait = 0; }
 }

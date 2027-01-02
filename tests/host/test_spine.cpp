@@ -4,6 +4,7 @@
 //   build\host\test_spine.exe [golden] [--verbose]
 #include "spine/spine.h"
 #include "spine/anim_state.h"
+#include "spine/ragdoll.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -186,6 +187,32 @@ int main(int argc, char** argv) {
                 samples, attachments, vertices, worst, worstWhere.c_str(), bad, uvErr);
     std::printf("spine: %d steps passed over, worst %.3f units from every step posed\n", passed, twinWorst);
     if (twinWorst > 1.5f || !passed) failures++;
+    // Ragdoll Physics (ragdoll.h): every creature thrown many times, by small and huge hits; it must come down, stay in the room and keep all its pieces
+    {
+        static const std::pair<const char*, const char*> kIds[] = {{"guardian", "TheGuardian"}, {"defect", "Defect"}, {"ironclad", "Ironclad"}, {"champ", "Champ"}, {"cultist", "Cultist"}, {"thiefGremlin", "GremlinThief"}, {"reptile", "Snecko"}, {"orbWalker", "Orb Walker"},
+            {"mage_dagger", "Dagger"}, {"snakePlant", "SnakePlant"}, {"bear", "BanditBear"}, {"automaton", "BronzeAutomaton"}, {"louseRed", "FuzzyLouseNormal"}, {"slimeBoss", "SlimeBoss"}};
+        int looked = 0, dolls = 0, loose = 0, wrong = 0; float longest = 0, jump = 0; std::string jumpWho;
+        for (auto& [dir, l] : cache) for (int n = 0; n < 24; n++) {
+            std::string id = dir.substr(dir.find_last_of('/') + 1); for (auto& k : kIds) if (("/" + dir + "/").find(std::string("/") + k.first + "/") != std::string::npos) id = k.second;   // the Guardian's is guardian/idle
+            spine::Skeleton sk(l->data); sk.pose(l->data.animations.empty() ? nullptr : &l->data.animations[0], n * 0.1f);
+            const size_t pieces = sk.drawList().size(); const std::vector<float> was = sk.world; std::vector<spine::DrawItem> wasI = sk.drawList();
+            ragdoll::Options o; o.on = true; o.shatter = n % 6 == 5; o.zero = n % 12 == 7;
+            ragdoll::Doll d; const float unit = 1.25f, flip = n % 2 ? -1.0f : 1.0f; d.make(&sk, id, 1400, 0, 20, unit, flip, n * 50 / 23.0f, n % 3 == 0, 350, o); dolls++; loose += (int)d.parts.size();
+            float x, y; d.pose(sk, x, y);                       // as it dies it looks as it stood, but for the first swing
+            for (auto& it : sk.drawList()) for (auto& w : wasI) if (w.attachment == it.attachment && w.slot == it.slot) for (const auto& p : d.parts) if (p.a == it.attachment && p.slot == it.slot)
+                { looked++; const float e = std::fabs(x + flip * sk.world[2 * it.firstVertex] * unit - (1400 + flip * was[2 * w.firstVertex] * unit)); if (e > jump) { jump = e; jumpWho = id + " " + it.attachment->name; } }
+            float end = 0; bool ok = sk.drawList().size() == pieces;
+            for (int f = 0; f < 60 * 12; f++) {
+                d.step(); if (f % 30 == 0) { d.pose(sk, x, y); for (float v : sk.world) if (!std::isfinite(v) || std::fabs(v) > 20000) ok = false; }
+                if (!end && d.settled()) end = d.age;
+                if (d.m.x < 50 - 30 || d.m.x > 1850 + 30 || d.m.y > 1100 + 1 || (!o.zero && d.m.y < 20 - 1 && d.m.vy <= 0)) ok = false;
+            }
+            if (!o.zero) { longest = std::max(longest, end ? end : 99); if (!end) ok = false; }
+            if (!ok && wrong++ < 8) std::printf("FAIL ragdoll %s, throw %d: %d pieces of %d, still at %.1f, at %.0f %.0f\n", id.c_str(), n, (int)sk.drawList().size(), (int)pieces, end, d.m.x, d.m.y);
+        }
+        std::printf("ragdoll: %d thrown, %d loose parts, the longest lies still after %.1f s; %d loose parts checked, starting %.5f px off at most (%s)\n", dolls, loose, longest, looked, jump, jumpWho.c_str());
+        failures += wrong; if (jump > 0.1f || looked < loose) failures++;
+    }
     if (failures || bad || uvBad) { std::printf("spine: FAILED\n"); return 1; }
     return 0;
 }

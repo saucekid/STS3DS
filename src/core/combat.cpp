@@ -1,6 +1,7 @@
 // See combat.h. Comments name the original method each piece follows.
 #include "core/lang.h"
 #include "core/combat.h"
+#include "modding/modding.h"
 namespace sts { std::unique_ptr<Power> makeRegenerateMonster(Creature* owner, int amount); }   // src/content/beyond.cpp
 #include "core/mods.h"
 #include "core/potion.h"
@@ -11,6 +12,11 @@ namespace sts { std::unique_ptr<Power> makeRegenerateMonster(Creature* owner, in
 #include <cstring>
 
 namespace sts {
+void (*powerGone)(const Power*) = nullptr;
+void (*combatGone)(Combat*) = nullptr;
+ModHooks modHooks;
+static inline float modNum(Combat& c, Card& k, float v, Monster* m, CardNum w) { return modHooks.cardNumber ? modHooks.cardNumber(c, k, v, m, w) : v; }
+static inline void modCard(Combat& c, Card& k, CardEv e, void* other = nullptr) { if (modHooks.cardEvent) modHooks.cardEvent(c, k, e, other); }
 
 // ================================================================ powers
 namespace {
@@ -285,6 +291,7 @@ void Creature::addBlock(Combat& c, int amount) {
 }
 
 void Creature::loseBlock(int amount) {
+    if (isPlayer && modHooks.loseBlock) amount = modHooks.loseBlock(amount);
     currentBlock -= amount;
     if (currentBlock < 0) currentBlock = 0;
 }
@@ -337,12 +344,14 @@ void DamageInfo::applyPowers(Combat& c, Creature* o, Creature* t) {
 
 // AbstractPlayer.damage (relics, potions and card triggers come later)
 void Player::damage(Combat& c, DamageInfo& info) {
+    const int over = std::min(50, std::max(0, info.output - currentHealth));
     // Ironclad.damage: the hit animation when the attack gets through block
     if (info.owner && info.type != DamageType::Thorns && info.output - currentBlock > 0) c.animate(this, "Hit|Idle*", 0.6f);
     int dmg = info.output;
     if (dmg < 0) dmg = 0;
     if (dmg > 1 && hasPower("IntangiblePlayer")) dmg = 1;
     const int hadBlock = currentBlock;
+    if (modHooks.damaged) dmg = std::max(0, modHooks.damaged(c, dmg, info));
     dmg = decrementBlock(info, dmg);
     if (info.owner == this) for (int i = 0; i < (int)c.relics.size(); i++) dmg = relicOnAttackToChangeDamage(c, i, info, dmg);
     if (info.owner) for (auto& p : info.owner->powers) dmg = p->onAttackToChangeDamage(c, info, dmg);
@@ -371,7 +380,7 @@ void Player::damage(Combat& c, DamageInfo& info) {
             for (int i = 0; i < (int)c.relics.size(); i++) relicOnBloodied(c, i);
         }
         if (currentHealth < 1) {
-            currentHealth = 0;
+            currentHealth = 0; overHit = over; c.log(CombatEvent::Downed, this, 0);
             if (c.relicSlot("Mark of the Bloom") < 0) {   // Fairy in a Bottle first, then Lizard Tail
                 if (potionSaveFromDeath(c)) return;
                 if (relicSaveFromDeath(c)) return;
@@ -385,6 +394,7 @@ void Player::damage(Combat& c, DamageInfo& info) {
 
 // AbstractMonster.damage
 void Monster::damage(Combat& c, DamageInfo& info) {
+    const int over = std::min(50, std::max(0, info.output - currentHealth));
     if (info.output > 0 && hasPower("IntangiblePlayer")) info.output = 1;
     int dmg = info.output;
     if (isDying || isEscaping) return;
@@ -412,7 +422,7 @@ void Monster::damage(Combat& c, DamageInfo& info) {
     int shown = dmg > 0 ? 0 : weakenedToZero && currentBlock == 0 ? (hadBlock > 0 ? CombatEvent::ShowBlocked : 0) : CombatEvent::NoNumber | CombatEvent::AllBlocked;
     c.log(CombatEvent::Damage, this, dmg, blockedShown ? std::to_string(blockedShown) : std::string(), info.owner, shown);
     if (currentHealth <= 0) {
-        die(c);
+        overHit = over; die(c);
         if (c.areMonstersBasicallyDead()) {             // cleanCardQueue
             auto& q = c.cardQueue;
             q.erase(std::remove_if(q.begin(), q.end(), [&](const CardQueueItem& i) {
@@ -574,9 +584,11 @@ void Card::upgrade() {
 
 // AbstractCard.applyPowersToBlock
 void Card::applyPowersToBlock(Combat& c) {
-    float tmp = (float)baseBlock;
+    float tmp = modNum(c, *this, (float)baseBlock, nullptr, CardNum::BaseBlock);
+    if (modHooks.cardNumber) tmp = modNum(c, *this, (float)(int)tmp, nullptr, CardNum::Block);
     for (auto& p : c.player.powers) tmp = p->modifyBlock(tmp, this);
     for (auto& p : c.player.powers) tmp = p->modifyBlockLast(tmp);
+    tmp = modNum(c, *this, tmp, nullptr, CardNum::BlockFinal);
     if (tmp < 0.0f) tmp = 0.0f;
     block = gdxFloor(tmp);
 }
@@ -584,41 +596,53 @@ void Card::applyPowersToBlock(Combat& c) {
 // AbstractCard.applyPowers (no target: what the hand shows)
 void Card::applyPowers(Combat& c) {
     const CardHooks* h = def ? findCardHooks(def->id) : nullptr;
+    if (h && h->applyInstead) { h->applyInstead(c, *this); return; }
     if (h && h->preCalc) h->preCalc(c, *this);
-    applyPowersPlain(c);
+    applyPowersBase(c);
     if (h && h->postCalc) h->postCalc(c, *this);
 }
-void Card::applyPowersPlain(Combat& c) {
+static void modMagic(Combat& c, Card& k) { if (modHooks.cardNumber) if (const int n = (int)modNum(c, k, (float)k.baseMagicNumber, nullptr, CardNum::BaseMagic); n != k.baseMagicNumber) k.magicNumber = n; }
+static float modBase(Combat& c, Card& k, Monster* m) { return modHooks.cardNumber ? (float)(int)modNum(c, k, (float)k.baseDamage, m, CardNum::BaseDamage) : (float)k.baseDamage; }
+void Card::applyPowersBase(Combat& c) {
+    struct Done { Combat& c; Card& k; ~Done() { modCard(c, k, CardEv::Applied); } } done{c, *this};
+    modMagic(c, *this);
     applyPowersToBlock(c);
     auto give = [&](float tmp) {
         for (int i = 0; i < (int)c.relics.size(); i++) tmp = relicAtDamageModify(c, i, tmp, *this);
+        tmp = modNum(c, *this, tmp, nullptr, CardNum::Damage);
         for (auto& p : c.player.powers) tmp = p->atDamageGive(tmp, damageTypeForTurn, this);
         tmp = c.stanceGive(tmp, damageTypeForTurn);
+        tmp = modNum(c, *this, tmp, nullptr, CardNum::DamageFinal);
         for (auto& p : c.player.powers) tmp = p->atDamageFinalGive(tmp, damageTypeForTurn, this);
         return tmp < 0.0f ? 0.0f : tmp;
     };
-    if (!isMultiDamage()) { damage = gdxFloor(give((float)baseDamage)); return; }
+    if (!isMultiDamage()) { damage = gdxFloor(give(modBase(c, *this, nullptr))); return; }
     multiDamage.assign(c.monsters.size(), 0);
-    for (size_t i = 0; i < c.monsters.size(); i++) multiDamage[i] = gdxFloor(give((float)baseDamage));
+    for (size_t i = 0; i < c.monsters.size(); i++) multiDamage[i] = gdxFloor(give(modBase(c, *this, nullptr)));
     damage = multiDamage.empty() ? 0 : multiDamage[0];
 }
 
 // AbstractCard.calculateCardDamage
 void Card::calculateCardDamage(Combat& c, Monster* mo) {
     const CardHooks* h = def ? findCardHooks(def->id) : nullptr;
+    if (h && h->calcInstead) { h->calcInstead(c, *this, mo); return; }
     if (h && h->preCalc) h->preCalc(c, *this);
-    calculateCardDamagePlain(c, mo);
+    calculateCardDamageBase(c, mo);
     if (h && h->postCalc) h->postCalc(c, *this);
 }
-void Card::calculateCardDamagePlain(Combat& c, Monster* mo) {
+void Card::calculateCardDamageBase(Combat& c, Monster* mo) {
+    struct Done { Combat& c; Card& k; Monster* m; ~Done() { modCard(c, k, CardEv::Calculated, m); } } done{c, *this, mo};
+    modMagic(c, *this);
     applyPowersToBlock(c);
     auto& pp = c.player.powers;
     if (!isMultiDamage() && mo) {
-        float tmp = (float)baseDamage;
+        float tmp = modBase(c, *this, mo);
         for (int i = 0; i < (int)c.relics.size(); i++) tmp = relicAtDamageModify(c, i, tmp, *this);
+        tmp = modNum(c, *this, tmp, mo, CardNum::Damage);
         for (auto& p : pp) tmp = p->atDamageGive(tmp, damageTypeForTurn, this);
         tmp = c.stanceGive(tmp, damageTypeForTurn);
         for (auto& p : mo->powers) tmp = p->atDamageReceive(tmp, damageTypeForTurn, this);
+        tmp = modNum(c, *this, tmp, mo, CardNum::DamageFinal);
         for (auto& p : pp) tmp = p->atDamageFinalGive(tmp, damageTypeForTurn, this);
         for (auto& p : mo->powers) tmp = p->atDamageFinalReceive(tmp, damageTypeForTurn, this);
         if (tmp < 0.0f) tmp = 0.0f;
@@ -626,12 +650,14 @@ void Card::calculateCardDamagePlain(Combat& c, Monster* mo) {
         return;
     }
     size_t n = c.monsters.size();
-    std::vector<float> tmp(n, (float)baseDamage);
+    std::vector<float> tmp(n, modBase(c, *this, mo));
     for (size_t i = 0; i < n; i++) for (int r = 0; r < (int)c.relics.size(); r++) tmp[i] = relicAtDamageModify(c, r, tmp[i], *this);
+    if (modHooks.cardNumber) for (size_t i = 0; i < n; i++) tmp[i] = modNum(c, *this, tmp[i], c.monsters[i].get(), CardNum::Damage);
     for (size_t i = 0; i < n; i++) for (auto& p : pp) tmp[i] = p->atDamageGive(tmp[i], damageTypeForTurn, this);
     for (size_t i = 0; i < n; i++) tmp[i] = c.stanceGive(tmp[i], damageTypeForTurn);
     for (size_t i = 0; i < n; i++) { Monster* m = c.monsters[i].get();
         if (!m->isDying && !m->isEscaping) for (auto& p : m->powers) tmp[i] = p->atDamageReceive(tmp[i], damageTypeForTurn, this); }
+    if (modHooks.cardNumber) for (size_t i = 0; i < n; i++) tmp[i] = modNum(c, *this, tmp[i], c.monsters[i].get(), CardNum::DamageFinal);
     for (size_t i = 0; i < n; i++) for (auto& p : pp) tmp[i] = p->atDamageFinalGive(tmp[i], damageTypeForTurn, this);
     for (size_t i = 0; i < n; i++) { Monster* m = c.monsters[i].get();
         if (!m->isDying && !m->isEscaping) for (auto& p : m->powers) tmp[i] = p->atDamageFinalReceive(tmp[i], damageTypeForTurn, this); }
@@ -657,6 +683,7 @@ bool Card::freeToPlay(const Combat& c) const {
     return freeToPlayOnce || (type == CardType::Attack && c.inCombat && c.player.hasPower("FreeAttackPower"));
 }
 bool Card::hasEnoughEnergy(Combat& c) const {
+    if (modHooks.cardPlayable && !modHooks.cardPlayable(c, *this)) return false;
     if (c.turnHasEnded) return false;
     for (auto& p : c.player.powers) if (!p->canPlayCard(*this)) return false;
     if (c.player.hasPower("Entangled") && type == CardType::Attack) return false;
@@ -668,12 +695,15 @@ bool Card::hasEnoughEnergy(Combat& c) const {
 }
 
 bool Card::canUse(Combat& c, Monster* m) const {
+    const CardHooks* h = def ? findCardHooks(def->id) : nullptr;
+    if (h && h->canUseInstead) return h->canUseInstead(c, *this, m);
+    return canUseBase(c, m) && (!(h && h->canUse) || h->canUse(c, *this));
+}
+bool Card::canUseBase(Combat& c, Monster* m) const {
     if (type == CardType::Status && costForTurn < -1 && !c.hasRelic("Medical Kit")) return false;
     if (type == CardType::Curse && costForTurn < -1 && !c.hasRelic("Blue Candle")) return false;
     bool playable = (!(target == CardTarget::Enemy || target == CardTarget::SelfAndEnemy) || !m || !m->isDying) && !c.areMonstersBasicallyDead();
-    if (!(playable && hasEnoughEnergy(c))) return false;
-    const CardHooks* h = def ? findCardHooks(def->id) : nullptr;
-    return !(h && h->canUse) || h->canUse(c, *this);
+    return playable && hasEnoughEnergy(c);
 }
 
 // ================================================================ actions
@@ -727,6 +757,7 @@ struct ApplyPowerAction : Action {
         if (isDone) return;
         isDone = true;
         if (!target || target->isDeadOrEscaped()) return;
+        if (modHooks.powerApplied) modHooks.powerApplied(c, *p, target, source);
         // Ginger and Turnip: the player is immune to Weak and Frail ("Immune" over them, the relic flashes)
         for (auto [rid, pid] : {std::pair<const char*, const char*>{"Ginger", "Weakened"}, {"Turnip", "Frail"}}) {
             int s = c.relicSlot(rid);
@@ -820,6 +851,7 @@ struct DrawCardAction : Action {
                 if (c.energy > 0) { c.log(CombatEvent::RelicFlash, &c.player, ic); c.addToTop(relicAboveAction(&c.player, ic)); }
                 c.energy += c.player.energyMaster;
             } else c.energy = c.player.energyMaster;
+            if (modHooks.recharged) modHooks.recharged(c);
             for (size_t i = 0; i < c.player.powers.size(); i++) c.player.powers[i]->onEnergyRecharge(c);   // PlayerTurnEffect
             for (auto& m : c.monsters) m->createIntent(c);
         }
@@ -865,6 +897,7 @@ struct DiscardAtEndOfTurnAction : Action {
             isDone = true;
             for (Card* k : c.hand) if (kept(k)) {
                 if (const CardHooks* h = findCardHooks(k->def->id); h && h->onRetained) h->onRetained(c, *k);
+                modCard(c, *k, CardEv::Retained);
                 k->retain = false;
             }
         };
@@ -1570,6 +1603,7 @@ Card* Combat::makeStatEquivalentCopy(const Card& s) {
     k->baseDamage = s.baseDamage; k->baseBlock = s.baseBlock; k->baseMagicNumber = s.baseMagicNumber;
     k->cost = s.cost; k->costForTurn = s.costForTurn; k->freeToPlayOnce = s.freeToPlayOnce; k->misc = s.misc;
     if (!std::strcmp(s.def->id, "Expunger")) k->magicNumber = s.magicNumber;   // Expunger.makeStatEquivalentCopy: its X
+    if (modHooks.cardCopied) modHooks.cardCopied(*this, s, *k);
     return k;
 }
 
@@ -1594,6 +1628,14 @@ void Combat::onModifyPower() {
     handApplyPowers();
     if (player.hasPower("Focus")) orbsUpdateDescription();
     for (auto& m : monsters) m->applyPowers(*this);
+    if (modHooks.powersModified) modHooks.powersModified(*this);
+}
+void raiseMaxHp(int& maxHp, int& hp, int n) { maxHp = std::max(1, maxHp + n); hp = std::min(maxHp, hp + std::max(0, n)); }
+void gainMaxHp(Combat& c, int n) {
+    n = modMaxHp(n);
+    if (n <= 0) { raiseMaxHp(c.player.maxHealth, c.player.currentHealth, n); return; }
+    c.player.maxHealth += n; const int b = c.player.currentHealth; c.player.heal(c, n);
+    c.log(CombatEvent::Heal, &c.player, c.player.currentHealth - b);
 }
 
 void Combat::clearPostCombatActions() {   // keeps heals, block, card use and damage
@@ -1609,22 +1651,28 @@ void Combat::drawOne() {
     Card* c = drawPile.back(); drawPile.pop_back();
     hand.push_back(c); lastDrawn = c;
     if (const CardHooks* h = findCardHooks(c->def->id); h && h->triggerWhenDrawn) h->triggerWhenDrawn(*this, *c);
+    modCard(*this, *c, CardEv::Drawn);
     for (auto& p : player.powers) p->onCardDraw(*this, *c);
+    if (modHooks.drawn) modHooks.drawn(*this, *c);
     log(CombatEvent::Draw, &player, (int)c->uuid);
 }
 
 void Combat::moveToDiscardPile(Card* c) {
     auto it = std::find(hand.begin(), hand.end(), c); if (it != hand.end()) hand.erase(it);
     discardPile.push_back(c); c->textCount = -1;   // onMoveToDiscard: the plain text again
+    if (const CardHooks* h = findCardHooks(c->def->id); h && h->onMoveToDiscard) h->onMoveToDiscard(*this, *c);
     log(CombatEvent::Discard, &player, (int)c->uuid);
 }
 
 void Combat::moveToExhaustPile(Card* c) {
     for (int i = 0; i < (int)relics.size(); i++) relicOnExhaust(*this, i, *c);
     for (size_t i = 0; i < player.powers.size(); i++) player.powers[i]->onExhaust(*this, *c);
+    if (modHooks.exhausted) modHooks.exhausted(*this, *c);
+    modCard(*this, *c, CardEv::Exhausted);
     if (const CardHooks* h = findCardHooks(c->def->id)) if (h->triggerOnExhaust) h->triggerOnExhaust(*this, *c);
     auto it = std::find(hand.begin(), hand.end(), c); if (it != hand.end()) hand.erase(it);
     exhaustPile.push_back(c);
+    modCard(*this, *c, CardEv::Reset);                    // ExhaustCardEffect: resetAttributes
     log(CombatEvent::Exhaust, &player, (int)c->uuid);
 }
 
@@ -1660,7 +1708,7 @@ static void controlledChaos(Combat& c) {
 
 // AbstractPlayer.preBattlePrep + MonsterGroup.init + the combat-start block of AbstractRoom.update.
 void Combat::start() {
-    inCombat = true;
+    inCombat = true; modding::startCombat(*this);
     for (auto* r : relics) { player.energyMaster += relicMasterEnergy(r); player.masterHandSize += relicMasterHandSize(r); }
     player.energyMaster = std::max(0, player.energyMaster - blightN(BL_VOID)); player.masterHandSize = std::max(0, player.masterHandSize - blightN(BL_SCATTER));
     actions.clear(); preTurnActions.clear(); cardQueue.clear(); monsterQueue.clear(); currentAction.reset();
@@ -1705,13 +1753,17 @@ void Combat::start() {
     turnHasEnded = true;
     for (auto& m : monsters) m->createIntent(*this);      // BattleStartEffect.showIntent
     addToBottom(std::make_unique<GainEnergyAndEnableControlsAction>());
+    if (modHooks.battleStart) modHooks.battleStart(*this);
+    if (modHooks.cardEvent) for (auto* g : {&drawPile, &hand, &discardPile, &exhaustPile}) for (size_t i = 0; i < g->size(); i++) modCard(*this, *(*g)[i], CardEv::BattleStart);
     for (int i = 0; i < (int)relics.size(); i++) relicAtBattleStartPreDraw(*this, i);   // applyStartOfCombatPreDrawLogic
     addToBottom(drawCardAction(*this, player.gameHandSize));
     for (int i = 0; i < (int)relics.size(); i++) relicAtBattleStart(*this, i);          // applyStartOfCombatLogic
     if (BlightState* z = blight(BL_MAZE)) z->counter = 0;                              // atBattleStart, atTurnStart
     if (modOn(MOD_CHAOS)) controlledChaos(*this);
+    if (modHooks.turnStart) modHooks.turnStart(*this);
     stanceAtStartOfTurn();                                                              // applyStartOfTurnRelics
     for (int i = 0; i < (int)relics.size(); i++) relicAtTurnStart(*this, i);
+    if (modHooks.turnStartPostDraw) modHooks.turnStartPostDraw(*this);
     for (int i = 0; i < (int)relics.size(); i++) relicAtTurnStartPostDraw(*this, i);    // applyStartOfTurnPostDrawRelics
     for (auto& p : player.powers) p->atStartOfTurn(*this);
     applyStartOfTurnOrbs();
@@ -1852,6 +1904,7 @@ bool Combat::getNextAction() {
                 if (BlightState* z = blight(BL_MAZE)) if (z->counter < kMazeCards && c->type != CardType::Curse && ++z->counter >= kMazeCards) z->flash = 2;
                 player.cardsPlayedThisTurn++;
                 cardsPlayedThisTurn.push_back(c); cardsPlayedThisCombat.push_back(c);
+                if (modHooks.cardUsed) modHooks.cardUsed(*this, *c);
                 if (cardsPlayedThisTurn.size() == 25) achieve("INFINITY");
                 if (cardsPlayedThisTurn.size() >= 20) combo = true;   // CardCrawlGame.combo
                 if (!std::strcmp(c->def->id, "Shiv")) {
@@ -1881,7 +1934,7 @@ bool Combat::getNextAction() {
             int nm = m->intent != Intent::None ? m->moveName + 1 : 0;
             if (m->intent != Intent::None) m->moveName = -1;
             log(CombatEvent::MonsterMove, m, m->nextMove, {}, m, nm);
-            m->takeTurn(*this);
+            if (!modHooks.monsterTurn || modHooks.monsterTurn(*this, *m)) m->takeTurn(*this);
             for (auto& p : m->powers) p->duringTurn(*this);   // applyTurnPowers
         }
         monsterQueue.erase(monsterQueue.begin());
@@ -1906,6 +1959,13 @@ void Combat::useCard(Card* c, Monster* m, int energyOnUse) {
     if (!c->dontTriggerOnUseCard) {
         for (size_t i = 0; i < player.powers.size(); i++) player.powers[i]->onUseCard(*this, *c);
         for (int i = 0; i < (int)relics.size(); i++) relicOnUseCard(*this, i, *c);
+    }
+    if (modHooks.cardEvent) {                               // onUse, then each other card's onOtherCardPlayed, then those that last one play
+        modCard(*this, *c, CardEv::Use, m);
+        for (auto* g : {&hand, &discardPile, &drawPile}) for (size_t i = 0; i < g->size(); i++) if ((*g)[i] != c) modCard(*this, *(*g)[i], CardEv::OtherPlayed, c);
+        modCard(*this, *c, CardEv::Played);
+    }
+    if (!c->dontTriggerOnUseCard) {
         for (auto* g : {&hand, &discardPile, &drawPile})    // c.triggerOnCardPlayed(card) over each pile
             for (size_t i = 0; i < g->size(); i++)
                 if (const CardHooks* hk = findCardHooks((*g)[i]->def->id); hk && hk->triggerOnCardPlayed) hk->triggerOnCardPlayed(*this, *(*g)[i], *c);
@@ -1949,9 +2009,10 @@ void Combat::callEndOfTurnActions() {
 // AbstractRoom.endTurn
 void Combat::roomEndTurn() {
     for (auto& p : player.powers) p->atEndOfTurn(*this, true);   // applyEndOfTurnTriggers
+    if (modHooks.cardEvent) for (auto* g : {&drawPile, &discardPile, &hand}) for (size_t i = 0; i < g->size(); i++) modCard(*this, *(*g)[i], CardEv::TurnEnd, g);
     addToBottom(std::make_unique<ClearCardQueueAction>());
     addToBottom(std::make_unique<DiscardAtEndOfTurnAction>());
-    for (auto* g : {&drawPile, &discardPile, &hand}) for (Card* k : *g) k->resetAttributes();
+    for (auto* g : {&drawPile, &discardPile, &hand}) for (Card* k : *g) { modCard(*this, *k, CardEv::Reset); k->resetAttributes(); }
     addToBottom(std::make_unique<EndTurnFollowUp>());
     player.isEndingTurn = false;
 }
@@ -1967,6 +2028,7 @@ void Combat::startOfPlayerTurn() {
     player.cardsPlayedThisTurn = 0;
     orbsChanneledThisTurn.clear();
     if (modOn(MOD_CHAOS)) { controlledChaos(*this); for (Card* k : hand) k->applyPowers(*this); }
+    if (modHooks.turnStart) modHooks.turnStart(*this);
     stanceAtStartOfTurn();                                                     // applyStartOfTurnRelics
     if (BlightState* z = blight(BL_MAZE)) z->counter = 0;
     for (int i = 0; i < (int)relics.size(); i++) relicAtTurnStart(*this, i);
@@ -1982,6 +2044,7 @@ void Combat::startOfPlayerTurn() {
     }
     if (!isBattleOver) {
         addToBottom(drawCardAction(*this, player.gameHandSize, true));
+        if (modHooks.turnStartPostDraw) modHooks.turnStartPostDraw(*this);
         for (int i = 0; i < (int)relics.size(); i++) relicAtTurnStartPostDraw(*this, i);   // applyStartOfTurnPostDrawRelics
         for (auto& p : player.powers) p->atStartOfTurnPostDraw(*this);
     }

@@ -39,13 +39,15 @@ struct CardDef {
     uint16_t upFirst; uint8_t upCount;          // slice of kUpgradeOps
 };
 
-extern const CardDef kCardDefs[];
-extern const int kCardDefCount;
-extern const UpgradeOp kUpgradeOps[];
+// The generated tables; converted mods put longer ones in their place as the game starts (src/modding)
+extern const CardDef* kCardDefs;
+extern int kCardDefCount;
+extern const UpgradeOp* kUpgradeOps;
+extern const int kUpgradeOpCount;
 
 const CardDef* findCardDef(const char* id);      // linear search; fine for tests and loading
 // CardLibrary.cards' iteration order (a Java HashMap), indices into kCardDefs; the reward pools are built in it.
-extern const int16_t kCardLibraryOrder[];
-extern const int kCardLibraryOrderCount;
+extern const int16_t* kCardLibraryOrder;
+extern int kCardLibraryOrderCount;
 
 } // namespace sts

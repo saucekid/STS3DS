@@ -11,13 +11,13 @@ static void inText(ui::Font f, const char* t, float x, float cy, float z, float 
     drawText(f, t, x, y, z + dz * 0.5f, col, align, false);
 }
 float inA = 0; int inSel = 0, inWait = -1, inPress = -1; float inT = 0; bool inReset = false; int inLastX = -1, inLastY = -1, inLast = -1; float inLit[10] = {};
-static constexpr float kInY = 47, kInDY = 20, kInX = 16;
+static constexpr float kInY = 46, kInDY = 19, kInX = 16;
 static const char* inLabel(int i) {
     const char* const k[keymap::N] = {spr::kInputText[7], spr::kInputText[8], tr("Potions, deck and map"), tr("Look at enemies / Options"), tr("Inspect a card / Previous"), tr("Next / View upgrade"), tr("Proceed / End Turn"), spr::kMenuButtonText[12]};
     return k[i];
 }
 static float inRetDy() { return kOptRetDy - kOptY; }
-static bool onReset(int px, int py) { return px >= 184 && py >= 218; }
+static bool onReset(int px, int py) { return px >= 176 && py >= 212; }
 static bool onGameTab(int px, int py) { return px < 108 && py < 20; }
 static int inRowAt(int px, int py) { const int i = (int)std::floor((py - kInY) / kInDY); return px >= kInX && px < 304 && py >= kInY && i < keymap::N ? i : -1; }
 void inOpen() { inA = 0; inSel = 0; inWait = inPress = inLast = -1; for (float& l : inLit) l = 1; inLastX = inLastY = -1; retX = -400 * kRetK; retPress = false; inReset = false; }
@@ -69,16 +69,35 @@ void inTop(float z, float dz = 0.001f) {                    // over the opener's
     for (int b = 0; b < keymap::N + (pace::old ? 0 : 2); b++)   // an Old 3DS has no ZL and ZR, and these two in a row
         if (pace::old && b >= keymap::kProceed && b < keymap::N) put(kAt[b].spr, b == keymap::kProceed ? 160 : 222, 212, inLit[b]);
         else put(kAt[b].spr, kAt[b].x, kAt[b].y, inLit[b]);
-    put(spr::opt::big_pad, 46, 142, 0);
+    put(spr::opt::big_pad, 46, 130, row < 0 || row >= keymap::N ? 1 : 0);          // level with the four; it keeps its place, so it fades with the rest
     z += dz; const u32 grey = inCol(C(170, 176, 182), a);
-    auto line = [&](ui::Font f, const char* t, float y, u32 col) { ui::Fit fit(f, t, 236, 0.6f); ringMid(f, t, 188, y, z, col, 1, kRingDark); };
-    if (row < 0) { line(F_REG, tr("Pick an action, then press the button for it."), 130, inCol(kCream, a)); return; }
+    auto line = [&](ui::Font f, const char* t, float y, u32 col) { ui::Fit fit(f, t, 212, 0.6f); ringMid(f, t, 186, y, z, col, 1, kRingDark); };
+    if (row < 0) {                                             // between the D-pad and Y
+        const char* t = tr("Pick an action, then press the button for it."); const float h = ui::wrappedLines(F_REG, t, 200) * ui::lineHeight(F_REG);
+        ringWrapped(F_REG, t, 86, std::floor(130 - h / 2), 200, z, inCol(kCream, a), 1, kRingDark); return;
+    }
     line(F_BIG, row == keymap::N ? spr::kInputText[6] : inLabel(row), 120, inCol(kGold, a));
     if (inWait >= 0) {
         line(F_REG, tr("Press a button"), 148, inCol(kCream, a * (0.65f + 0.35f * std::cos(inT * 4))));
         ui::Fit fit(F_BODY, tr("Touch the screen to leave it as it is."), 236, 0.6f); inText(F_BODY, tr("Touch the screen to leave it as it is."), 188, 170, z, dz, grey, 1);
     }
 }
+// Reset to Default: the game's own right-hand ribbon, across from Return and as low
+void sideRibbon(float z, float a, const char* l, bool on, bool press) {
+    const ui::Font f = textWidth(F_REG, l) > 122 ? F_BODY : F_REG;
+    const float ex = std::floor(std::max(0.0f, std::min(46.0f, textWidth(f, l) - 76)));   // longer with its words: drawn twice, the second to the left
+    const float off = 400 * kRetK * (1 - ease::fade(a)), x = kConfX0 + 234 * kRetK + off, y = kConfY0 + inRetDy() + 21 * kRetK;
+    C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
+    C2D_DrawImageAt(img(g_sheet, spr::ui_confirm_shadow), x - ex, y, z, &t, 1, 1);
+    C2D_ImageTint g; C2D_PlainImageTint(&g, inCol(kGold, a * (0.65f + 0.35f * std::cos(inT * 5))), 1);
+    auto rim = [&](float rx, float rz) { if (on) C2D_DrawImageAt(img(g_sheet, spr::ui_confirm_outline), rx, y, rz, &g, 1, 1); };
+    if (ex > 0) { rim(x, z + 0.0001f); C2D_DrawImageAt(img(g_sheet, spr::ui_confirm), x, y, z + 0.0002f, &t, 1, 1); }
+    rim(x - ex, z + 0.0003f);
+    C2D_DrawImageAt(img(g_sheet, spr::ui_confirm), x - ex, y, z + 0.0004f, &t, 1, 1);
+    ui::Fit fit(f, l, 76 + ex, 0.6f);
+    ringInk(f, l, std::floor(276 - ex / 2) + off, kConfY0 + inRetDy() + 71 * kRetK, z + 0.0006f, press ? C(191, 191, 191, (u8)(255 * a)) : C(255, 237, 167, (u8)(255 * a)), kRingLabel);
+}
+void resetRibbon(float z, float a) { sideRibbon(z, a, spr::kInputText[6], inReset || (buttonsMode && inSel == keymap::N), inReset); }
 void inBottom(float z, float dz = 0.001f, bool leaving = false) {
     const float a = inA; inT += 1.0f / 60;
     for (int b = 0; b < 10; b++) inLit[b] = ease::lerp(inLit[b], inLights(b) ? 1.0f : 0.0f, 0.22f);
@@ -89,12 +108,12 @@ void inBottom(float z, float dz = 0.001f, bool leaving = false) {
     { ui::Fit fit(F_SMALL, spr::kInputText[1], 90); drawTextInkCentred(F_SMALL, spr::kInputText[1], 57, 10, z + 3 * dz, inCol(C(191, 191, 191), a), 1, false); }
     { ui::Fit fit(F_SMALL, spr::kInputText[0], 86); drawTextInkCentred(F_SMALL, spr::kInputText[0], 163, 10, z + 3 * dz, inCol(kGold, a), 1, false); }
     ui::setOutlineColor(0); ui::setShadow(0, 0);
-    inText(F_BODY, spr::kInputText[3], kInX + 10, 39, z + 3 * dz, dz, inCol(kGold, a));       // RemapInputElementHeader
-    inText(F_BODY, tr("Button"), 276, 39, z + 3 * dz, dz, inCol(kGold, a), 1);
+    inText(F_BODY, spr::kInputText[3], kInX + 10, 38, z + 3 * dz, dz, inCol(kGold, a));       // RemapInputElementHeader
+    inText(F_BODY, tr("Button"), 276, 38, z + 3 * dz, dz, inCol(kGold, a), 1);
     for (int i = 0; i < keymap::N; i++) {
-        const float y = kInY + i * kInDY, my = y + 9; const bool w = i == inWait, hot = inPress == i || (buttonsMode && i == inSel);
+        const float y = kInY + i * kInDY, my = y + 8; const bool w = i == inWait, hot = inPress == i || (buttonsMode && i == inSel);
         C2D_ImageTint c; C2D_PlainImageTint(&c, w ? C(141, 68, 50, (u8)(255 * a)) : hot ? C(255, 255, 255, (u8)(63 * a)) : C(35, 14, 15, (u8)(255 * a)), 1);
-        C2D_DrawImageAt(img(g_options, spr::opt::input_cell), kInX, y, z + 2 * dz, &c, 1, 0.92f);
+        C2D_DrawImageAt(img(g_options, spr::opt::input_cell), kInX, y, z + 2 * dz, &c, 1, 0.85f);
         const u32 col = inCol(w ? kGreen : hot ? kGold : kCream, a);
         float end = 256;
         if (!pace::old) for (int q = 1; q >= 0; q--) if (keymap::ext[q] == i && !w) {      // ZL, ZR: the capsule, shorter
@@ -107,6 +126,5 @@ void inBottom(float z, float dz = 0.001f, bool leaving = false) {
         keyPill(keymap::phys[i], 260, my, z + 3 * dz, a);
     }
     returnButton(z + 10 * dz, spr::kInputText[2], inRetDy(), leaving);
-    ui::Fit fit(F_LABEL, spr::kInputText[6], 132, 0.6f);
-    ringMid(F_LABEL, spr::kInputText[6], 250, 229, z + 10 * dz, inCol(inReset || (buttonsMode && inSel == keymap::N) ? kGreen : kCream, a), 1, kRingDark);
+    resetRibbon(z + 10 * dz, a);
 }

@@ -455,3 +455,22 @@ card (plain and upgraded) at 72 / 96 / 150 px, plus every reward label, and list
   it off brings the profile's own progress back.
 - The progress is saved when the death screen opens, not after the bar has filled, so quitting there loses nothing.
 - Not ported: the seen / unseen marks on cards and relics.
+
+## PC mods (src/modding, tools/modconv)
+- A mod's Java bytecode is translated on the PC into a small instruction set (`ops.def`) and run by an interpreter (`vm.cpp`); `natives.cpp` holds the game methods and fields it may use, and the converter reads that file to know what exists. Nothing missing is skipped silently: the card or relic is left out and `report.txt` says why.
+- The game's own actions and powers the port has under no Java name (ModifyDamageAction, BufferPower ...) are taken in with the mod, from the user's own jar.
+- The card and relic tables are pointers, replaced when mods load; a mod turned off stays in the tables (old runs still read) and out of the pools.
+- A relic's own fields last the run, a card's the fight, as the PC's objects do (neither is in a save).
+- Saves are named after the set of mods that are on. No achievements with mods, as on the PC.
+- A mod made only of patches (MintySpire) has nothing to convert: its features are written in the port (src/ui/minty.inl, `modui::minty(M_...)`), and its converted folder only switches them on and brings its texts and pictures (tools/modconv/builtin.py). `plays()` is false for it: the normal saves, and achievements.
+- Left out of MintySpire: the dab, the Hide button, the color picker, the mini map's icon size, and its metrics (they send data). Its turn counter is in the port's top bar already.
+- BaseMod: its hooks, custom variables, card modifiers, potions, keywords, `CustomSavable` and the starting deck and relic edits are written natively (`src/modding/basemod.cpp`), checked against BaseMod's own classes; the library itself is never converted.
+- Ragdoll Physics (`src/spine/ragdoll.h`, `src/ui/ragdoll.inl`): the mod's own constants and lists. The parts of a broken body start exactly where they were drawn (the PC snaps them a little). Quick despawn and a 6 s limit keep the loot from waiting.
+- SuperFastMode: whole undrawn steps per drawn frame (`pace::extra`), in fights only, so nothing depends on a scaled delta. `ease::follow` is every glide that chases a target per frame; "instant" makes it jump.
+
+## Updates and the workshop (src/net, src/update)
+- **Code-only update**: the program without the game's texts, as an update title (0004000E) over the player's full build. At the start it puts the texts back from the base's `romfs:/words.bin`, found by hash (`src/update/ownwords.cpp`). `layout()` in tools/words.py is a hash of the sheets' indexes: an update with another layout is not offered, a new full build is asked for. Raise `ART` when an update needs new romfs files.
+- **Signed**: `sts3ds-update.txt` and the workshop's `index.txt` end with an RSA-2048 signature, the files are checked by SHA-256. The private key `release-key.pem` is in no repository; without it no update or workshop change is accepted by games already out there.
+- **Releasing**: raise `VERSION` in the Makefile, write its changes in `src/net/changes.h`, `make dev=0 cia update`, `tools/release_update.py`, then a GitHub release tagged `v<VERSION>`, marked latest, with both files of `build/release/`. The game reads `releases/latest`.
+- **Workshop**: `*.stsmod` from `convert.py --share` hold nothing of the game; the console lays the game's card frames (`romfs:/frames.bin`) round the mod's pictures as it installs. `tools/workshop.py <repo>` checks and signs.
+- **The updater's screen** (`src/ui/updateui.inl`): an update is an upgrade, so it is shown as the campfire shows one: a common card with this version, a rare one with a "+" and the new one, each with its change log, the upgrade arrows between. The new card fills the old from its foot, a hammer strike each eighth, `UpgradeShineEffect` at the end. The cards are `frames.bin`'s pieces round the title's painting, loaded while it is open. Dev `upd=1` plays a made-up one (2: needs a full build, 3: breaks off).

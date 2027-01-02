@@ -126,8 +126,8 @@ void charSelTop(float z) {
     C2D_DrawRectSolid(-8, 0, z, 416, 240, C(0, 0, 0, (u8)(255 * a)));
     if (!g_charsel) return;
     if (csPicked) {
-        csPortA = csPortA > 0.995f ? 1 : ease::lerp(csPortA, 1, 12.0f / 60);
-        csInfoX = std::fabs(csInfoX) < 0.5f ? 0 : ease::lerp(csInfoX, 0, 9.0f / 60);
+        csPortA = csPortA > 0.995f ? 1 : ease::follow(csPortA, 1, 12.0f / 60);
+        csInfoX = std::fabs(csInfoX) < 0.5f ? 0 : ease::follow(csInfoX, 0, 9.0f / 60);
         C2D_ImageTint pt; C2D_PlainImageTint(&pt, C(255, 255, 255, (u8)(255 * a * csPortA)), 0);
         static const int kPortrait[] = {spr::charsel::portrait_ironclad, spr::charsel::portrait_silent, spr::charsel::portrait_defect, spr::charsel::portrait_watcher};
         C2D_Image pi = img(g_charsel, kPortrait[csChosen < (int)(sizeof kPortrait / sizeof *kPortrait) ? csChosen : 0]);
@@ -138,7 +138,7 @@ void charSelTop(float z) {
             C2D_DrawRectSolid(-8, 46 + i * 0.5f, z + 0.002f, w + 8, 176 - i, C(0, 0, 0, (u8)(8 * a)));
         }
         const float x = 18 + std::floor(csInfoX), zt = z + 0.004f;
-        ringText(F_BANNER, spr::kCharName[csChosen], x - 4, 46, zt, al(kGold, a), 0, kRingBanner);   // bannerNameFont
+        ringText(F_BANNER, s.mintyName((PlayerClass)csChosen, spr::kCharName[csChosen], false), x - 4, 46, zt, al(kGold, a), 0, kRingBanner);   // bannerNameFont
         C2D_ImageTint it; C2D_PlainImageTint(&it, C(255, 255, 255, (u8)(255 * a)), 0);
         drawCentred(img(g_sheet, spr::ui_heart), x + 6, 94, zt, 0, &it, 0.8f, 0.8f);
         const CharacterDef& cd = characterDef((PlayerClass)csChosen);
@@ -230,7 +230,7 @@ void charSelBottom(float z) {
             C2D_DrawImageAt(box, x, kAscY - box.subtex->height / 2.0f, z + 0.004f, &t, 1, 1);
             if (csAsc) C2D_DrawImageAt(img(g_sheet, spr::ui_tick), x + 1, kAscY - box.subtex->height / 2.0f - 1, z + 0.005f, &t, 1, 1);
             ringMid(F_REG, spr::kCharSelectText[6], x + box.subtex->width + 5, kAscY, z + 0.004f, al(csPress == 13 ? C(127, 255, 0) : kGold, a), 0, kRingLabel);   // GREEN hovered, GOLD
-            ringMid(F_REG, (spr::kCharSelectText[7] + std::to_string(csAscLevel)).c_str(), 238, kAscY, z + 0.004f, al(C(135, 206, 235), a), 1, kRingLabel);   // BLUE_TEXT_COLOR
+            ringMid(F_REG, (spr::kCharSelectText[7] + std::to_string(csAscLevel)).c_str(), 238, kAscY, z + 0.004f, al(modui::minty(modui::M_ALWAYS) && csAscLevel >= ascMax((PlayerClass)csChosen) ? C(250, 128, 114) : C(135, 206, 235), a), 1, kRingLabel);   // BLUE_TEXT_COLOR
             for (int k = 0; k < 2; k++) {                                 // CF_LEFT_ARROW / CF_RIGHT_ARROW; dim at the end of the range (port)
                 const bool can = k ? csAscLevel < ascMax((PlayerClass)csChosen) : csAscLevel > 1;
                 C2D_ImageTint at; C2D_PlainImageTint(&at, C(0, 0, 0, (u8)(255 * a)), can ? (csPress == 14 + k ? 0 : 0.2f) : 0.65f);

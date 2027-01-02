@@ -1,0 +1,10 @@
+{"example:SparkStrike":{"NAME":"Spark Strike","DESCRIPTION":"Deal !D! damage. NL Apply !M! Vulnerable."},
+ "example:ChainSweep":{"NAME":"Chain Sweep","DESCRIPTION":"Deal !D! damage to ALL enemies. NL Gain !M! Block for each enemy."},
+ "example:Siphon":{"NAME":"Siphon","DESCRIPTION":"The enemy loses !M! HP. NL Gain Block equal to the HP lost. NL Exhaust."},
+ "example:Kindle":{"NAME":"Kindle","DESCRIPTION":"Every 2nd Attack you play each turn gives !M! Strength."},
+ "example:SecondHelping":{"NAME":"Second Helping","DESCRIPTION":"Gain !B! Block. NL If you hold 2 other Skills, draw 1 card.","UPGRADE_DESCRIPTION":"Gain !B! Block. NL If you hold 2 other Skills, draw 2 cards."},
+ "example:Whet":{"NAME":"Whet","DESCRIPTION":"Deal !D! damage. NL Increase this card's damage by !M! this combat."},
+ "example:Veil":{"NAME":"Veil","DESCRIPTION":"Gain 1 Intangible. NL Exhaust."},
+ "example:Bide":{"NAME":"Bide","DESCRIPTION":"Prevent the next time you would lose HP. NL At the end of your turn, gain !M! Strength."},
+ "example:Hone":{"NAME":"Hone","DESCRIPTION":"Attacks in your hand become example:Honed !M!."},
+ "example:Tally":{"NAME":"Tally","DESCRIPTION":"Gain !M! Block for each card in your hand. NL (!example:Tally! Block)"}}

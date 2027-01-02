@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.normpath(os.pa
 sys.path.insert(0, HERE); import template
 LOCAL = os.path.join(os.environ["LOCALAPPDATA"], "Programs"); DKP = os.environ.get("DEVKITPRO_WIN", "C:/devkitPro")
 PYCGFX = os.environ.get("PYCGFX", os.path.join(REPO, "..", "HM", "local", "pycgfx"))
-TOOLS = ["pack_proto.py", "bake_fonts.py", "lang_text.py", "lang/labels.json", "btn_glyphs.py", "spine_pose.py", "make_icon.py", "make_banner.py", "banner_cgfx.py", "gen_cards.py", "gen_relics.py", "builder/jar_tables.py", "builder/template.py"]
+TOOLS = ["pack_proto.py", "bake_fonts.py", "lang_text.py", "lang/labels.json", "btn_glyphs.py", "spine_pose.py", "make_icon.py", "make_banner.py", "banner_cgfx.py", "gen_cards.py", "gen_relics.py", "words.py", "frames.py", "builder/jar_tables.py", "builder/template.py"]
 
 NOTICE = """STS3DS Builder bundles these programs, unchanged:
 tex3ds, 3dsxtool, smdhtool   devkitPro   GPL-3.0          https://github.com/devkitPro/tex3ds  https://github.com/devkitPro/3dstools
@@ -37,6 +37,8 @@ def main(elf):
     for f in [DKP + "/tools/bin/%s.exe" % t for t in ("tex3ds", "3dsxtool", "smdhtool")] + [LOCAL + "/makerom/makerom.exe", LOCAL + "/bannertool/bannertool.exe"]: shutil.copy(f, os.path.join(kit, "bin"))
     shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), os.path.join(kit, "bin", "ffmpeg.exe"))
     for t in TOOLS: shutil.copy(os.path.join(REPO, "tools", t), os.path.join(kit, "tools", t))
+    sys.path.insert(0, os.path.join(REPO, "tools")); import words
+    open(os.path.join(kit, "tools", "version.txt"), "w").write(words.version())       # the builder has no Makefile to read it from
     shutil.copytree(PYCGFX, os.path.join(kit, "pycgfx"), ignore=shutil.ignore_patterns("__pycache__", "Pipfile*", ".git*"))
     shutil.copy(os.path.join(REPO, "meta", "sts3ds.rsf"), kit); open(os.path.join(kit, "NOTICE.txt"), "w").write(NOTICE)
     slim = os.path.join(REPO, "build", "slim.elf")                       # without the debug information

@@ -134,7 +134,7 @@ struct DevMenu {
         case R_POTION: {
             int i = 0; while (i < s.potSlots() && s.potions[i]) i++;
             if (i >= s.potSlots()) { say("No free potion slot."); break; }
-            s.potions[i] = &kPotions[pots[v]]; s.potFlash[i] = 1; s.syncBelt(); Screen::playPotionSound(); say("Potion added"); break; }
+            s.potions[i] = &kPotions[pots[v]]; s.potFlash[i] = 1; s.syncBelt(); Screen::playPotionSound(); s.potionGot(s.potions[i]); say("Potion added"); break; }
         case R_CARD: s.obtainCardShown(&kCardDefs[cards[v]]); say("Card added to the deck"); break;
         case R_HAND: s.c->addToBottom(makeTempCardInHandAction(&kCardDefs[cards[v]], 1)); s.idle = false; say("Card added to the hand"); break;
         default: break; }

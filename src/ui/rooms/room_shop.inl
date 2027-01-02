@@ -343,7 +343,7 @@ struct ShopRoomUi : RoomUi {
             int slot = -1; for (int k = 0; k < s.potSlots(); k++) if (!s.potions[k]) { slot = k; break; }
             if (slot < 0) { s.potRed = 1; return; }                     // obtainPotion fails: TopPanel.flashRed
             if (!s.run.path.empty()) s.run.path.back().notes.push_back(std::string("p") + stock.potions[it.idx].def->id);
-            s.potions[slot] = stock.potions[it.idx].def; s.potFlash[slot] = 1; Screen::playPotionSound();
+            s.potions[slot] = stock.potions[it.idx].def; s.potFlash[slot] = 1; Screen::playPotionSound(); s.potionGot(stock.potions[it.idx].def);
             if (own.courier) { stock.potions[it.idx] = restockPotion(s.potionRng, s.run.merchantRng, own); shownKind = -1; }
             else potionSold[it.idx] = true;
             break;
@@ -570,6 +570,17 @@ struct ShopRoomUi : RoomUi {
     }
     static float goldW(bool big) { return img(g_sheet, big ? spr::ui_gold30 : spr::ui_gold19).subtex->width; }
     static u32 priceCol(int price, int gold, bool sale) { return price > gold ? C(250, 128, 114) : sale ? C(135, 206, 235) : C(255, 255, 255); }   // SALMON / SKY / WHITE
+    // Minty Spire: with the focused item bought, what could no longer be paid for turns to salmon and back (ShopItemAffordabilityPredictor)
+    u32 mintyPrice(const Item& it, u32 col) {
+        if (!modui::minty(modui::M_AFFORD)) return col;
+        std::vector<Item> v = items(); if (focus < 0 || focus >= (int)v.size()) return col;
+        const Item& f = v[focus]; if (f.kind == it.kind && f.idx == it.idx) return col;
+        const int g = gold(), cost = priceOf(f); if (g < cost || (f.kind == KPurge && !purgeAvailable)) return col;
+        const bool card = f.kind == KRelic && !std::strcmp(stock.relics[f.idx].def->id, "Membership Card");
+        int p = priceOf(it); const int now = p; if (card && !(it.kind == KPurge && own.smilingMask)) p = (int)std::floor(p * 0.5f + 0.5f);
+        if (g < now || g - cost >= p) return col;
+        const float u = std::fmod(t * 3, 2.0f); return Screen::mixCol(col, Screen::kSalmon, u > 1 ? 2 - u : u);
+    }
     static void drawPurgeArt(int id, float cx, float cy, float w, float z, float a = 1) {   // the 512 card art, w = its canvas width on screen
         C2D_Image im = img(g_shop, id); const short* b = spr::shop::kBox[id];
         float k = w / 512 / 0.42f;                       // packed at 0.42
@@ -639,7 +650,7 @@ struct ShopRoomUi : RoomUi {
     // in when the shop opens; dimmed, without its glow, when the focused item can't be bought.
     void buyButton(float z) {
         const float k = Screen::kRetK;
-        buyX = std::fabs(buyX) < 0.5f ? 0 : ease::lerp(buyX, 0, 9.0f / 60);
+        buyX = std::fabs(buyX) < 0.5f ? 0 : ease::follow(buyX, 0, 9.0f / 60);
         buyGlow += 3.0f / 60;
         int fi = canBuyFocus(); std::vector<Item> v = items();
         bool can = fi >= 0 && gold() >= priceOf(v[fi]);
@@ -648,6 +659,8 @@ struct ShopRoomUi : RoomUi {
         if (can) { C2D_ImageTint t; C2D_PlainImageTint(&t, (kGold & 0x00FFFFFF) | ((u32)(255 * ga) << 24), 1); C2D_DrawImageAt(img(g_sheet, spr::ui_confirm_outline), x, y, z + 0.0002f, &t, 1, 1); }
         C2D_ImageTint d; C2D_PlainImageTint(&d, C(70, 70, 70), can ? 0 : 0.55f);
         C2D_DrawImageAt(img(g_sheet, spr::ui_confirm), x, y, z + 0.0004f, &d, 1, 1);
+        if (modui::minty(modui::M_ALWAYS) && can) if (auto* mb = s.ownedRelic("MawBank")) if (mb->counter != -2)   // MawBankPatches: what buying breaks
+            C2D_DrawImageAtRotated(Screen::relicImg(mb->def), 320 - 218 * k + buyX, Screen::kConfY0 + 60 * k, z + 0.0007f, 0, nullptr, 0.9f, 0.9f);
         drawTextInkCentred(F_BOLD, tr("Buy"), 320 - 120 * k + buyX, Screen::kConfY0 + 71 * k, z + 0.0006f, !can ? C(150, 145, 135) : buyPress ? C(191, 191, 191) : C(255, 237, 167));
     }
     // ShopScreen.render on the touch screen: the rug, the cards and prices, the sale tag, relics, potions, the
@@ -673,7 +686,7 @@ struct ShopRoomUi : RoomUi {
                 }
                 C2D_DrawRectSolid(x - w / 2 + 2, y - h / 2 + 3, zi - 0.001f, w, h, C(0, 0, 0, 70));
                 CardGrow grow(kCardW, kCardW / 0.75f); drawCardFace(cardOf(it), x - w / 2, y - h / 2, zi, w);
-                drawPrice(x, y + h / 2 + 6, priceOf(it), priceCol(priceOf(it), g, saleOf(it)), zi + 0.003f);
+                drawPrice(x, y + h / 2 + 6, priceOf(it), mintyPrice(it, priceCol(priceOf(it), g, saleOf(it))), zi + 0.003f);
                 if (saleOf(it)) {                                       // OnSaleTag on the card's corner, pulsing additively
                     C2D_Image tag = img(g_shop, spr::shop::saleTag);
                     float k = ds / 0.75f * 0.8f / 1.2f, tx = x + w / 2 - 4, ty = y - h / 2 + 4;
@@ -685,25 +698,26 @@ struct ShopRoomUi : RoomUi {
             } else if (it.kind == KRelic) {
                 if (i == focus) { additive(true); C2D_ImageTint gl; C2D_PlainImageTint(&gl, C(255, 220, 140, 70), 1); drawCentred(img(g_camp, spr::camp::smoke1), x, y, zi - 0.002f, 0, &gl, 0.5f, 0.5f); additive(false); }
                 drawRelic(stock.relics[it.idx].def, x, y - 2, 54 * ds * pq, zi);
-                drawPrice(x, y + 17, priceOf(it), priceCol(priceOf(it), g, false), zi + 0.003f);
+                drawPrice(x, y + 17, priceOf(it), mintyPrice(it, priceCol(priceOf(it), g, false)), zi + 0.003f);
             } else if (it.kind == KPotion) {
                 if (i == focus) { additive(true); C2D_ImageTint gl; C2D_PlainImageTint(&gl, C(255, 220, 140, 70), 1); drawCentred(img(g_camp, spr::camp::smoke1), x, y, zi - 0.002f, 0, &gl, 0.5f, 0.5f); additive(false); }
                 drawPotion(stock.potions[it.idx].def, x, y - 2, 26 * (i == focus ? 1.15f : 1.0f) * pq, zi);
                 s.potionSparkles(it.idx, stock.potions[it.idx].def, x, y - 2, zi + 0.001f, 26 / 64.0f * pq);
-                drawPrice(x, y + 17, priceOf(it), priceCol(priceOf(it), g, false), zi + 0.003f);
+                drawPrice(x, y + 17, priceOf(it), mintyPrice(it, priceCol(priceOf(it), g, false)), zi + 0.003f);
             } else {                                                    // renderPurge (QUARTER_TRANSPARENT_BLACK silhouette)
                 float cw = kCardW / 0.75f * ds * pq, w = cw * 512 / 300;
                 y -= std::max(0.0f, cw * 0.7f - 35);
                 C2D_DrawRectSolid(x - cw / 2 + 3, y - cw * 0.7f + 3, zi - 0.001f, cw, cw * 1.4f, C(0, 0, 0, 64));
                 drawPurgeArt(purgeAvailable ? spr::shop::purge : spr::shop::soldOut, x, y, w, zi);
-                if (purgeAvailable) drawPrice(x, y + cw * 0.7f + 6, priceOf(it), priceCol(priceOf(it), g, false), zi + 0.003f);
+                if (purgeAvailable) drawPrice(x, y + cw * 0.7f + 6, priceOf(it), mintyPrice(it, priceCol(priceOf(it), g, false)), zi + 0.003f);
             }
         }
         // the hand (handImg at handX, handY: its foot, floating with FloatyEffect), reaching down from the top
         C2D_Image hand = img(g_shop, spr::shop::hand); const short* hb = spr::shop::kBox[spr::shop::hand];
         const float hs = kRS * kHand;
         float fx = std::sin(t * 1.3f) * 6 * hs, fy = std::cos(t * 1.7f) * 8 * hs, hk = hs / (400.0f / 1920);
-        C2D_DrawImageAt(hand, handX + fx + hb[0] * hs, handY + fy - (1024 - hb[1]) * hs, z + 0.05f, nullptr, hk, hk);
+        C2D_ImageTint ht; C2D_AlphaImageTint(&ht, modui::minty(modui::M_HAND) ? 0.5f : 1.0f);
+        C2D_DrawImageAt(hand, handX + fx + hb[0] * hs, handY + fy - (1024 - hb[1]) * hs, z + 0.05f, &ht, hk, hk);
         // the cards flying to the deck (FastCardObtainEffect): up, off the top edge, toward the top screen
         for (const Fly& f : flies) {
             float u = ease::pow3In(f.t), x = f.x0 + (290 - f.x0) * u, y = f.y0 + (-60 - f.y0) * u - std::sin(f.t * 3.14159f) * 20;

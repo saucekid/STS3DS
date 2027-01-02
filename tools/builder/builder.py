@@ -8,7 +8,7 @@ FROZEN = getattr(sys, "frozen", False)
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = sys._MEIPASS if FROZEN else os.environ.get("STS3DS_KIT", os.path.join(HERE, "..", "..", "build", "kit"))
 JAR, NEED = "desktop-1.0.jar", 1500 << 20            # the work folder's most, with room to spare
-FILES = 2213                                         # what the packer leaves in romfs, for the progress bar
+FILES = 2215                                         # what the packer leaves in romfs, for the progress bar
 
 WORK = [""]
 
@@ -76,6 +76,8 @@ def steps(z, jar, out, work, say):
         t.join(1); n = sum(len(f) for _, _, f in os.walk("romfs"))
         say(.05 + .85 * min(1, n / FILES), "Converting art, text and sound")
     if err: raise err[0]
+    import words, frames                             # for code-only updates, and for mods from the workshop
+    words.write("sts-assets", "romfs"); frames.write("sts-assets", "romfs")
 
     say(.90, "Putting the game together")
     try: template.fill(os.path.join(RES, "sts3ds.template"), ".", "sts3ds.elf")

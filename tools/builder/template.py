@@ -6,7 +6,7 @@ locked with a key made from the same tables. fill() checks the result against th
 import hashlib, json, os, re, struct, sys, zlib
 
 GEN = ("src/content/cards.gen.cpp", "src/content/relics.gen.cpp", "src/ui/sprites.gen.h")
-TABLES = ("kCardDefs", "kUpgradeOps", "kRelicDefs", "kCardLibraryOrder")
+TABLES = ("kOwnCards", "kOwnOps", "kOwnRelics", "kOwnOrder")
 ESC = {"n": 10, "t": 9, "r": 13, "\\": 92, '"': 34, "'": 39, "0": 0, "b": 8, "f": 12, "/": 47}
 
 def unquote(s):

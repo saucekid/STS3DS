@@ -12,6 +12,9 @@ obj/
 *.map
 *.bnr
 tools/.venv/
+
+# The key that signs updates: never to be seen by anyone else
+*.pem
 __pycache__/
 local/
 

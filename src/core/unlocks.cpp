@@ -60,6 +60,7 @@ void setUnlockLevels(const int levels[kClassCount]) {
     std::memcpy(g_levels, levels, sizeof g_levels); g_epoch++;
 }
 void unlockEverything() { const int all[kClassCount] = {kUnlockLevels, kUnlockLevels, kUnlockLevels, kUnlockLevels}; setUnlockLevels(all); }
+void bumpUnlockEpoch() { g_epoch++; }
 int unlockEpoch() { return g_epoch; }
 static bool locked(bool relic, const char* id) {
     for (int c = 0; c < kClassCount; c++)

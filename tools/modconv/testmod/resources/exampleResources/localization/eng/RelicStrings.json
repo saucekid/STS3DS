@@ -1,0 +1,3 @@
+{"example:WarmStone":{"NAME":"Warm Stone","FLAVOR":"Still warm from someone else's pocket.","DESCRIPTIONS":["Start each combat with #b"," #yBlock. NL Every #b5 cards you play, draw #b1 card."]},
+ "example:HeavyLamp":{"NAME":"Heavy Lamp","FLAVOR":"Bright, and no fun to carry.","DESCRIPTIONS":["Gain [E] at the start of each turn."]},
+ "example:Ledger":{"NAME":"Ledger","FLAVOR":"Every win, written down.","DESCRIPTIONS":["Start each combat with #b1 #yBlock for each combat won since you found this."]}}

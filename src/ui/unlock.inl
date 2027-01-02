@@ -195,7 +195,7 @@
         DeathView& d = death; const float dt = 1.0f / 60;
         if (d.newT > 0) d.newT = std::max(0.0f, d.newT - dt);
         if (d.bar.maxLevel || d.sb.rows.empty() || d.sb.rows.back().hidden) return;   // after every line
-        d.barA = std::fabs(1 - d.barA) < 0.01f ? 1 : ease::lerp(d.barA, 1, dt * 3);
+        d.barA = std::fabs(1 - d.barA) < 0.01f ? 1 : ease::follow(d.barA, 1, dt * 3);
         const int ev = d.bar.tick(dt);
         if (ev & UnlockBar::StopWhir) sfx::stop("UNLOCK_WHIR");
         if (ev & UnlockBar::PlayWhir) sfx::play("UNLOCK_WHIR");

@@ -81,7 +81,7 @@ void kbInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
     else if (down & KEY_DUP) kbMove(0, -1); else if (down & KEY_DDOWN) kbMove(0, 1);
 }
 void kbTick(float dt) {
-    kbA = ease::lerp(kbA, kbOn ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4)); kbT += dt;
+    kbA = ease::follow(kbA, kbOn ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4)); kbT += dt;
     for (float& l : kbLit) l = std::max(0.0f, l - dt * 5);
 }
 void kbField(float x, float y, float w, float h, ui::Font f, float z, float a) {   // the text in a sunken slot, with its caret

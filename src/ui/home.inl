@@ -16,7 +16,7 @@ static float tyw(float gy) { return (1080 - gy) * kTk + 15; }
 struct HomeUi {
     Screen& s;
     explicit HomeUi(Screen& sc) : s(sc) {}
-    enum State { MENU, SLOTS, DELETE, ABANDON, FADING, CHARSEL, STATS, CREDITS, COMPENDIUM, HISTORY, MODES, INPUT } state = MENU;
+    enum State { MENU, SLOTS, DELETE, ABANDON, FADING, CHARSEL, STATS, CREDITS, COMPENDIUM, HISTORY, MODES, INPUT, MODS, UPDATE } state = MENU;
     ~HomeUi() { if (g_charsel) { C2D_SpriteSheetFree(g_charsel); g_charsel = nullptr; } if (hisSheet) C2D_SpriteSheetFree(hisSheet); if (panelBg) C2D_SpriteSheetFree(panelBg); }
     // TitleBackground
     float slider = 1, timer = 1, logoA = 1, t = 0, glowT = 0; bool activated = false;
@@ -47,7 +47,7 @@ struct HomeUi {
         }
         for (size_t i = 0; i < fires.size();) {
             Fire& f = fires[i];
-            f.x += f.vx * dt; f.y += f.vy * dt; f.vy = ease::lerp(f.vy, f.vy2, dt * 3); f.life -= dt;
+            f.x += f.vx * dt; f.y += f.vy * dt; f.vy = ease::follow(f.vy, f.vy2, dt * 3); f.life -= dt;
             if (f.life < 0) { f = fires.back(); fires.pop_back(); continue; }
             if (f.img >= 0) f.scale *= 1 - dt / 10;
             if (1.75f - f.life < 0.75f) f.a = f.bright * ease::fade((1.75f - f.life) / 0.75f); else if (f.life < 1) f.a = f.bright * ease::fade(f.life);
@@ -141,6 +141,8 @@ struct HomeUi {
         btns.clear();
         btns.push_back({1, spr::kMenuButtonText[8]});
         btns.push_back({5, spr::kMenuButtonText[12]});
+        btns.push_back({8, tr("Mods")});             // BaseMod's button; the workshop is in there too
+        if (upSeen) btns.push_back({9, tr("Update")});
         // StatsScreen.statScreenUnlocked, once a run has ended: Compendium (INFO; the port's Unlock Everything shows it
         // too) and Statistics
         if (statsUnlocked() || unlocks::everythingPref()) btns.push_back({6, spr::kMenuButtonText[14]});
@@ -178,7 +180,7 @@ struct HomeUi {
         const float dt = 1.0f / 60; t += dt; glowT += dt; s.tickShake();
         // TitleBackground.update
         {   // slowColorLerpSnap: lerp by dt * 3 a frame, snapping within 0.01
-            const float to = state == COMPENDIUM ? 0.0f : state == SLOTS || state == DELETE ? 0.25f : 1.0f;   // the logo off the panels' and the galleries' top screen
+            const float to = state == COMPENDIUM || state == MODS || state == UPDATE ? 0.0f : state == SLOTS || state == DELETE ? 0.25f : 1.0f;   // the logo off the panels' and the galleries' top screen
             if (logoA != to) { logoA += (to - logoA) * dt * 3; if (std::fabs(logoA - to) < 0.01f) logoA = to; }
         }
         if (blackT > 0) { blackT = std::max(0.0f, blackT - dt); }
@@ -214,11 +216,11 @@ struct HomeUi {
             i++;
         }
         if (s.st.on) s.settingsTick();
-        modesTick(dt);
-        kbTick(dt); if (s.st.goInput) { s.st.goInput = false; openInput(); } s.inA = ease::lerp(s.inA, state == INPUT ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
-        csA = ease::lerp(csA, state == CHARSEL || (state == FADING && csA > 0.5f) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
-        hisA = ease::lerp(hisA, state == HISTORY ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
-        statsA = ease::lerp(statsA, state == STATS ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+        upTick(); modesTick(dt); moA = ease::follow(moA, state == MODS ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+        kbTick(dt); if (s.st.goInput) { s.st.goInput = false; openInput(); } s.inA = ease::follow(s.inA, state == INPUT ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+        csA = ease::follow(csA, state == CHARSEL || (state == FADING && csA > 0.5f) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+        hisA = ease::follow(hisA, state == HISTORY ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+        statsA = ease::follow(statsA, state == STATS ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
         compTick(dt);
         if (state == CREDITS) creditsTick(dt);
         else crA = std::max(0.0f, crA - dt * 2);
@@ -230,14 +232,14 @@ struct HomeUi {
             // hideMenuButtons: off to the left (-1000 + 30 each) while anything is open over the menu, back in after
             const bool gone = state != MENU && state != SLOTS && state != DELETE;
             const float to = gone ? -1000 + 30.0f * i : on ? 25 : 0;
-            b.x = std::fabs(b.x - to) < 1 ? to : ease::lerp(b.x, to, dt * 9);   // uiLerpSnap
+            b.x = std::fabs(b.x - to) < 1 ? to : ease::follow(b.x, to, dt * 9);   // uiLerpSnap
         }
         // the darkening: SaveSlotScreen's 0.75, MainMenuScreen's fade to black
         const float target = state == FADING ? 1 : (state == SLOTS || state == DELETE) ? 0.75f : 0;
         if (state == FADING) screenA = std::min(1.0f, screenA + dt / 0.8f);
-        else screenA = ease::lerp(screenA, target, 1 - std::pow(0.001f, dt * 2));
-        slotA = ease::lerp(slotA, state == SLOTS || state == DELETE ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 2));
-        popA = ease::lerp(popA, state == DELETE || state == ABANDON ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 3));
+        else screenA = ease::follow(screenA, target, 1 - std::pow(0.001f, dt * 2));
+        slotA = ease::follow(slotA, state == SLOTS || state == DELETE ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 2));
+        popA = ease::follow(popA, state == DELETE || state == ABANDON || state == UPDATE ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 3));
         if (state == FADING && screenA >= 1) done = true;
         // updateRenameArea: no slot saved yet, so the slots open by themselves once the title has slid
         if (state == MENU && activated && slider <= 0.1f && g_profiles.def < 0) openSlots();
@@ -301,8 +303,9 @@ struct HomeUi {
     // size up, set off from the rest. All on the profile icon's left edge, over a dark fade (menuBottom)
     static constexpr float kBtnX = 16, kBtnGap = 26;
     bool lead(int i) const { return i == (int)btns.size() - 1; }
-    float btnY(int i) const { return 218 - i * kBtnGap - (lead(i) ? 7 : 0); }
-    bool onBtn(int i, int px, int py) const { return px < 160 && std::fabs(py - btnY(i)) < (lead(i) ? 18 : kBtnGap / 2); }
+    float btnGap() const { return btns.size() > 6 ? 24 : kBtnGap; }   // the seventh stays clear of the slot's icon
+    float btnY(int i) const { return 218 - i * btnGap() - (lead(i) ? 7 : 0); }
+    bool onBtn(int i, int px, int py) const { return px < 160 && std::fabs(py - btnY(i)) < (lead(i) ? 18 : btnGap() / 2); }
     // SaveSlot (kSk): 280 apart, the panel 800 x 234, the rename and delete hitboxes 90 px, 440 right of its middle
     static constexpr float kSlotCX = 156, kSlotW = 800 * 0.26f, kSlotH = 234 * 0.26f, kIconX = kSlotCX + 440 * 0.26f;
     static float slotY(int i) { return 34 + i * 66.0f; }   // the original's 280 apart at 0.26 is 73: closed up so the last clears Return
@@ -322,6 +325,7 @@ struct HomeUi {
         if (s.st.on) { s.settingsInput(down, up, held); return; }
         if (state == CHARSEL) { charSelInput(down, up, held, tp); return; }
         if (state == MODES) { modesInput(down, up, held, tp); return; }
+        if (state == MODS) { modsInput(down, up, held, tp); return; }
         if (state == INPUT) {
             const auto did = s.inInput(down, up, held, tp);
             if (did == Screen::IN_BACK) { sfx::play("UI_CLICK_1"); openPanels(3); compA = 1; }
@@ -334,6 +338,7 @@ struct HomeUi {
         if (!activated) { if (down & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_TOUCH | KEY_DUP | KEY_DDOWN)) panHurry = true; return; }
         if (slider >= 0.5f) return;                  // MenuButton.update: hitboxes once the title has half slid
         const int px = tp.px, py = tp.py;
+        if (state == UPDATE) { upInput(down, up, held, px, py); return; }
         if (state == MENU) {
             if (down & KEY_TOUCH) {
                 pressAt = -1;
@@ -411,6 +416,8 @@ struct HomeUi {
         case 2: resume = true; play(); break;        // RESUME_GAME
         case 4: openPanels(1); break;   // STAT: StatsScreen.open
         case 6: openCompendium(); break;
+        case 8: openMods(); break;
+        case 9: upOpen(); break;
         case 5: openPanels(3); break;                // SETTINGS: Game Settings, Input Settings, Credits
         case 3: state = ABANDON; popKind = 1; yesSel = false; break;   // ABANDON_RUN: abandonPopup.show()
         default: quit = true; break;
@@ -555,6 +562,8 @@ struct HomeUi {
         if (compA > 0.01f && std::max({statsA, hisA, csA, modeA, s.inA}) < 0.98f) compTop(0.8f);
         if (csA > 0.01f) charSelTop(0.84f);
         if (modeA > 0.01f) modesTop(0.84f);
+        if (moA > 0.01f) modsTop(0.84f);
+        if (upA > 0.01f) upTop(0.84f);
         if (const float a = s.inA; a > 0.01f) {
             C2D_DrawRectSolid(-8, 0, 0.84f, 416, 240, C(8, 10, 14, (u8)(255 * a)));
             panelTop(2, 0.841f, a); C2D_DrawRectSolid(-8, 0, 0.844f, 416, 240, C(0, 0, 0, (u8)(190 * a)));
@@ -574,13 +583,15 @@ struct HomeUi {
         if (crA > 0.004f) creditsBottom(0.9f);
         if (slotA > 0.01f) slotsBottom(0.75f);
         if (popA > 0.01f) {
-            if (state == ABANDON || (state != DELETE && popKind == 1))   // ConfirmPopup ABANDON_MAIN_MENU: SettingsScreen TEXT[0], TEXT[2]
+            if (state == UPDATE || (state != DELETE && state != ABANDON && popKind == 2)) upBottom(0.85f);
+            else if (state == ABANDON || (state != DELETE && popKind == 1))   // ConfirmPopup ABANDON_MAIN_MENU: SettingsScreen TEXT[0], TEXT[2]
                 deleteBottom(0.85f, spr::kSettingsScreenText[0], spr::kSettingsScreenText[2], spr::kConfirmPopupText[2], spr::kConfirmPopupText[3]);
             else deleteBottom(0.85f, spr::kDeletePopupText[0], spr::kDeletePopupText[3], spr::kDeletePopupText[1], spr::kDeletePopupText[2]);
         }
         if (compA > 0.01f && std::max({statsA, hisA, csA, modeA, s.inA}) < 0.98f) compBottom(0.8f);
         if (csA > 0.01f) charSelBottom(0.84f);
         if (modeA > 0.01f) modesBottom(0.84f);
+        if (moA > 0.01f) modsBottom(0.84f);
         if (s.inA > 0.01f) s.inBottom(0.84f, 0.001f, state != INPUT);
         if (statsA > 0.01f && hisA < 0.98f) statsBottom(0.84f);
         if (hisA > 0.01f) hisBottom(0.87f);
@@ -594,6 +605,7 @@ struct HomeUi {
 #include "ui/keyboard.inl"
 void openInput() { state = INPUT; s.inOpen(); }
 #include "ui/playmodes.inl"
+#include "ui/modscreen.inl"
 #include "ui/history.inl"
     // ---- CreditsScreen: the black fades in over 2 s, the logo and the lines scroll up at 50 px/s (D-pad up / down
     // 300, L / R 1000, as its controller keys), the thank-you fades in past the end. A press slides in "Tap again to
@@ -686,7 +698,7 @@ void openInput() { state = INPUT; s.inOpen(); }
     // the MenuButtons (bottom left, from START_Y up by SPACE_Y * 2; menu_option_highlight additive under the focused
     // one at 1.2 high, which steps 25 right), sliding in from the left with circleIn
     void menuBottom(float z) {
-        const float ma = 1 - slotA;                      // hideMenuButtons: gone while the slots are up
+        const float ma = (1 - slotA) * (1 - upW);        // hideMenuButtons: gone while the slots are up (and while an update works)
         if (ma <= 0.01f) return;
         const float lerper = 1 - std::sqrt(std::max(0.0f, 1 - slider * slider));   // circleIn
         // mobile: the save slot's picture (getSaveSlotImg: PROFILE_A-C, 100 px at 1, centred 70 in and 70 down), the
@@ -793,8 +805,8 @@ void openInput() { state = INPUT; s.inOpen(); }
     // DeleteSaveConfirmPopup (ConfirmPopup): the darkening, OPTION_CONFIRM, its title (buttonLabelFont, gold), the
     // warning (tipBodyFont, cream), Yes and No (cardTitleFont, cream) on their buttons
     float warnT = 0;
-    int popKind = 0;                                 // the popup fading out: 0 delete, 1 abandon
-    void deleteBottom(float z, const char* title, const char* desc, const char* yesL, const char* noL) {
+    int popKind = 0;                                 // the popup fading out: 0 delete, 1 abandon, 2 a newer version
+    void deleteBottom(float z, const char* title, const char* desc, const char* yesL, const char* noL, int buttons = 2) {      // 1: only No, in the middle
         darken(popA * 0.75f, z, 320);
         const float a = popA;
         C2D_ImageTint pt; C2D_PlainImageTint(&pt, C(255, 255, 255, (u8)(255 * a)), 0);
@@ -809,9 +821,9 @@ void openInput() { state = INPUT; s.inOpen(); }
         const float wy = 76;
         ui::drawWrapped(F_BODY, desc, 92 + 1, wy + 1, 136, z + 0.02f, C(0, 0, 0, (u8)(64 * a)), 1, false);
         ui::drawWrapped(F_BODY, desc, 92, wy, 136, z + 0.021f, al(kCream, a), 1, false);
-        for (int k = 0; k < 2; k++) {
+        for (int k = 2 - buttons; k < 2; k++) {
             const bool yes = k == 0, on = yes == yesSel && s.buttonsMode;
-            const float bx = yes ? 116 : 204;
+            const float bx = buttons == 1 ? 160 : yes ? 116 : 204;
             C2D_Image b = img(g_title, yes ? spr::title::yes : spr::title::no);
             C2D_ImageTint bt; C2D_PlainImageTint(&bt, C(255, 255, 255, (u8)(255 * a)), 0);
             drawCentred(b, bx, 176, z + 0.02f, 0, &bt, on ? 1.05f : 1, on ? 1.05f : 1);

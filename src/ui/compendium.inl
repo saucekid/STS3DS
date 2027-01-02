@@ -60,8 +60,12 @@ static constexpr float kPanY = 106, kPanK = 0.25f;
 static constexpr int kLibTabs = 6;
 static constexpr CardColor kLibColor[kLibTabs] = {CardColor::Red, CardColor::Green, CardColor::Blue, CardColor::Purple, CardColor::Colorless, CardColor::Curse};
 static constexpr int kLibTabText[kLibTabs] = {1, 2, 3, 8, 4, 5};    // CardLibraryScreen.TEXT: Red, Green, Blue, Purple, Colorless, Curse
-static constexpr float kTabY = 11, kTabW = 320 / 6.0f, kSortY = 42, kGridY = 56;   // six tabs across 320: each drawn at 0.72 wide
-static float tabX(int i) { return 160 + (i - (kLibTabs - 1) / 2.0f) * kTabW; }
+static constexpr float kTabY = 11, kTabW = 320 / 6.0f, kSortY = 42, kGridY = 56;   // six tabs across 320: each drawn at 0.86 wide for its share
+// each tab as wide as its word, and the rest of the 320 shared out evenly between them
+struct TabAt { float x, w; }; static TabAt tabAt(int i) {
+    float all = 0, at = 0, w[kLibTabs]; for (int k = 0; k < kLibTabs; k++) all += w[k] = textWidth(F_SMALL, spr::kCardLibText[kLibTabText[k]]);
+    const float f = std::min(1.0f, 200 / all), gap = (320 - all * f) / kLibTabs; for (int k = 0; k < i; k++) at += w[k] * f + gap;
+    return {at + (w[i] * f + gap) / 2, w[i] * f + gap}; }
 
 // MainMenuPanelButton: each panel rises from 100 px down (swingIn) and fades in over its own 0.2-0.35 s
 float compPanT[3] = {0, 0, 0}, compPanDur[3] = {1, 1, 1};
@@ -120,7 +124,7 @@ void libFill() {
 }
 static float relX(int i) { return 32 + (i % 6) * 51.0f; }
 static bool relicShown(const RelicDef& d) {
-    return d.tier != RelicTier::Deprecated && (d.color == RelicColor::Shared || d.color == RelicColor::Red || d.color == RelicColor::Green || d.color == RelicColor::Blue || d.color == RelicColor::Purple) && Screen::relicText(&d);
+    return sts::modding::relicOn(&d) && d.tier != RelicTier::Deprecated && (d.color == RelicColor::Shared || d.color == RelicColor::Red || d.color == RelicColor::Green || d.color == RelicColor::Blue || d.color == RelicColor::Purple) && Screen::relicText(&d);
 }
 void relFill() {
     static constexpr RelicTier kOrder[7] = {RelicTier::Starter, RelicTier::Common, RelicTier::Uncommon, RelicTier::Rare,
@@ -239,7 +243,7 @@ void compInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
         if (Screen::onReturn(tp.px, tp.py)) { s.retPress = true; return; }
         if (compMode == 1 && onUpgrade(tp.px, tp.py)) { upPress = true; return; }
         if (compMode == 1 && tp.py < kTabY + 11) {      // ColorTabBar: a tab
-            for (int i = 0; i < kLibTabs; i++) if (std::fabs(tp.px - tabX(i)) < kTabW / 2 && i != libTab) { libTab = i; sfx::play("UI_CLICK_1", 1, 0.8f); libFill(); }
+            for (int i = 0; i < kLibTabs; i++) if (std::fabs(tp.px - tabAt(i).x) < tabAt(i).w / 2 && i != libTab) { libTab = i; sfx::play("UI_CLICK_1", 1, 0.8f); libFill(); }
             return;
         }
         libSortPress = libSortAt(tp.px, tp.py);
@@ -281,7 +285,7 @@ void compInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
 }
 float compPick = 0;                     // SingleCardViewPopup / SingleRelicViewPopup: the black fades in over 0.25 s
 void compTick(float dt) {
-    compA = ease::lerp(compA, state == COMPENDIUM || (compKind && (state == STATS || state == HISTORY)) || (compKind == 2 && (state == CHARSEL || state == MODES)) || (compKind == 3 && (state == INPUT || (state == CREDITS && crPanels))) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+    compA = ease::follow(compA, state == COMPENDIUM || (compKind && (state == STATS || state == HISTORY)) || (compKind == 2 && (state == CHARSEL || state == MODES)) || (compKind == 3 && (state == INPUT || (state == CREDITS && crPanels))) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
     compScroll += (compVel - compScroll) * 12.0f / 60;
     if (compKind == 0 && !libCards.empty() && (compMode == 0 || compMode == 1)) libStep();
     if (libGrow.size() != libCards.size()) libGrow.assign(libCards.size(), 0);
@@ -398,12 +402,11 @@ void compBottom(float z) {
         static const u32 kBar[kLibTabs] = {C(160, 40, 40), C(60, 140, 50), C(3, 87, 133), C(95, 45, 130), C(150, 150, 150), C(70, 50, 80)};   // ColorTabBar.getBarColor: BLUE (0.01, 0.34, 0.52)
         C2D_DrawRectSolid(0, kTabY + 9, z + 0.021f, 320, 3, al(kBar[libTab], a));
         for (int i = 0; i < kLibTabs; i++) {
-            C2D_ImageTint t; C2D_PlainImageTint(&t, i == libTab ? C(255, 255, 255, (u8)(255 * a)) : C(128, 128, 128, (u8)(255 * a)), 0);
-            C2D_DrawImageAtRotated(img(g_charsel, kTab[i]), tabX(i), kTabY, z + 0.022f + (i == libTab ? 0.002f : 0), 0, &t, 0.72f, 1);
+            const TabAt at = tabAt(i); C2D_ImageTint t; C2D_PlainImageTint(&t, i == libTab ? C(255, 255, 255, (u8)(255 * a)) : C(128, 128, 128, (u8)(255 * a)), 0);
+            C2D_DrawImageAtRotated(img(g_charsel, kTab[i]), at.x, kTabY, z + 0.022f + (i == libTab ? 0.002f : 0), 0, &t, 0.86f * at.w / kTabW, 1);
             const char* tl = spr::kCardLibText[kLibTabText[i]];   // buttonLabelFont at 0.9: GOLD, GRAY when not picked
-            const ui::Font tf = ui::textWidth(F_BODY, tl) <= 45 ? F_BODY : F_DESC;
-            ui::Fit fit(tf, tl, 46);
-            ringInk(tf, tl, tabX(i), kTabY, z + 0.025f, i == libTab ? al(kGold, a) : al(C(128, 128, 128), a), kRingLabel);
+            ui::Fit fit(F_SMALL, tl, at.w - 18, 0.5f);
+            ringMid(F_SMALL, tl, at.x, kTabY + 1, z + 0.025f, i == libTab ? al(kGold, a) : al(C(150, 150, 150), a), 1, kRingLabel);
         }
         // View Upgrade (SingleCardViewPopup's checkbox), bottom right
         C2D_DrawRectSolid(208, 206, z + 0.028f, 112, 34, C(0, 0, 0, (u8)(160 * a)));

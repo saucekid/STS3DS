@@ -93,8 +93,8 @@
     void tickScore(ScoreBoard& sb) {
         const float dt = 1.0f / 60;
         for (auto& r : sb.rows) if (!r.hidden) {
-            r.a = std::fabs(1 - r.a) < 0.01f ? 1 : ease::lerp(r.a, 1, dt * 3);
-            r.off = std::fabs(r.off) < 0.5f ? 0 : ease::lerp(r.off, 0, dt * 9);
+            r.a = std::fabs(1 - r.a) < 0.01f ? 1 : ease::follow(r.a, 1, dt * 3);
+            r.off = std::fabs(r.off) < 0.5f ? 0 : ease::follow(r.off, 0, dt * 9);
         }
         if (sb.anim < 0) { for (auto& r : sb.rows) if (r.hidden) { r.hidden = false; sb.anim = 0.1f; break; } }
         else sb.anim -= dt;
@@ -168,6 +168,7 @@
     // new DeathScreen(monsters); victory: in the VictoryRoom (the Spire Heart's [Sleep])
     void startDeath(bool victory = false) {
         death = DeathView(); death.on = true; death.victory = victory; death.ending = victory && inEnding();
+        tellMods(sts::modding::RunEvent::Death, true);
         deleteSave();                                               // DeathScreen: SaveAndContinue.deleteSave
         const int hpEnd = victory ? c->player.currentHealth : -1;
         if (!death.ending) { c->player.isDead = true; c->player.currentHealth = 0; run.hp = 0; }   // (an event's damage) the clock stops (stopClock)
@@ -249,9 +250,9 @@
         if (!dev::enddemo) {} else if (!unl.on && d.btnShow && ((!d.stats && d.t > 5) || (d.stats && d.t > 12))) deathPress(); else if (unl.on && unl.t > 4) closeUnlock();
 #endif
         d.black = std::min(1.0f, d.black + dt * 2);                 // OverlayMenu.updateBlackScreen
-        d.btnA = std::fabs((d.btnShow ? 1.0f : 0.0f) - d.btnA) < 0.01f ? (d.btnShow ? 1.0f : 0.0f) : ease::lerp(d.btnA, d.btnShow ? 1.0f : 0.0f, dt * 9);
+        d.btnA = std::fabs((d.btnShow ? 1.0f : 0.0f) - d.btnA) < 0.01f ? (d.btnShow ? 1.0f : 0.0f) : ease::follow(d.btnA, d.btnShow ? 1.0f : 0.0f, dt * 9);
         const bool hot = d.btnPress || (buttonsMode && d.sb.focus < 0);
-        d.btnTint = ease::lerp(d.btnTint, hot ? 1.0f : 0.7f, dt * (hot ? 18 : 9));
+        d.btnTint = ease::follow(d.btnTint, hot ? 1.0f : 0.7f, dt * (hot ? 18 : 9));
         if (d.animWait > 0) { d.animWait -= dt; if (d.animWait <= 0) { d.animWait = 0; d.corpse = true; } }
         else d.textT = std::max(0.0f, d.textT - dt);
         if (d.ending) tickVictoryFx(); else if (d.parts.size() < 50) addFloaty();
@@ -309,7 +310,7 @@
         DeathView& d = death;
         sfx::stop("UNLOCK_WHIR");
         d.btnShow = false;                                           // CardCrawlGame.startOver: the main menu
-        if (d.victory && (d.ending || !run.daily)) queueCredits = true;   // isVictory: startOverButShowCredits (a Daily won in Act 3: startOver)
+        if (d.victory && (d.ending || !run.daily) && !modui::minty(modui::M_CREDITS)) queueCredits = true;   // isVictory: startOverButShowCredits (a Daily won in Act 3: startOver)
         const bool lit = d.victory && openDoorMenu();                // doorUnlockScreenCheck: a class's first win lights its lock
         runOver(); run.active = false; toHome = !lit;
     }
@@ -355,6 +356,11 @@
         Anim& a = animOf(cr);
         const bool esc = !cr->isPlayer && !cr->isDying && static_cast<const Monster*>(cr)->isEscaping;
         if (gone(cr) && (esc ? a.escT >= 3 : a.deathT <= 0)) return;
+        if (a.doll) {
+            gfx::SpineTint tint; tint.a = cr->isPlayer ? 1 : a.deathA; tint.flipX = a.doll->flip;
+            if (!a.sk) { dollOrb(*a.doll, tint.a, z); return; }
+            float x, y; a.doll->pose(*a.sk, x, y); gfx::spineDepth(z); gfx::spineDraw(*a.sk, *a.asset, x * kFieldScale, 180 - y * kFieldScale, kSpineScale * a.k, tint); gfx::spineDepth(0.5f); return;
+        }
         if (cr == &c->player && death.corpse) {                      // renderCorpse: the corpse image on the feet
             C2D_Image im = img(g_sheet, spr::corpse);                 // the class's corpse.png
             C2D_DrawImageAt(im, creatureX(cr) - im.subtex->width / 2.0f, creatureFloor(cr) - im.subtex->height, z, nullptr, 1, 1);

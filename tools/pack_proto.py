@@ -138,10 +138,11 @@ def card_size(full, w, h):
     a = a.point(lambda v: 0 if v < 12 else min(255, int((v - 12) * 255 / 60)))
     return Image.merge("RGBA", (r, g, b, a))
 
-def compose_card(assets, rec, locked=False):
-    """locked: AbstractCard.isLocked, the type's images/cards/locked_*.png for a portrait and no cost orb"""
+def compose_card(assets, rec, locked=False, portrait=None):
+    """portrait: a 250x190 picture of its own (tools/modconv), not one of the game's
+    locked: AbstractCard.isLocked, the type's images/cards/locked_*.png for a portrait and no cost orb"""
     cu_pages = sp.parse_atlas(os.path.join(assets, "cardui", "cardui.atlas")); cu = os.path.join(assets, "cardui")
-    cd_pages = sp.parse_atlas(os.path.join(assets, "cards", "cards.atlas")); cd = os.path.join(assets, "cards")
+    cd_pages = None if portrait else sp.parse_atlas(os.path.join(assets, "cards", "cards.atlas")); cd = os.path.join(assets, "cards")
     t, col, rar = rec["type"].lower(), rec["color"].lower(), rec["rarity"].lower()
     # AbstractCard.renderCardBg: statuses and curses use the skill frame; colourless is gray, curses black.
     if t in ("status", "curse"): t = "skill"
@@ -153,7 +154,7 @@ def compose_card(assets, rec, locked=False):
     def put(img, dy=0): canvas.alpha_composite(img, (0, dy))
     put(canvas_layer(cu_pages, cu, "512/" + bg))
     # AbstractCard's portrait: cards/cards.atlas, else oldCards/cards.atlas (jokePortrait), else "status/beta"
-    try: por = Image.open(os.path.join(assets, "images", "cards", "locked_%s.png" % t)).convert("RGBA") if locked else sp.region_image(cd_pages, cd, rec["art"])[0]
+    try: por = portrait if portrait else Image.open(os.path.join(assets, "images", "cards", "locked_%s.png" % t)).convert("RGBA") if locked else sp.region_image(cd_pages, cd, rec["art"])[0]
     except KeyError:
         od = os.path.join(assets, "oldCards")
         try: por, _ = sp.region_image(sp.parse_atlas(os.path.join(od, "cards.atlas")), od, rec["art"])

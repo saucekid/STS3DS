@@ -18,12 +18,13 @@ struct PotionDef {
     int potency;                    // getPotency(0)
 };
 
-extern const PotionDef kPotions[];   // every ported potion (the Ironclad's three first, then the shared ones)
-extern const int kPotionCount;
+extern const PotionDef* kPotions;   // every ported potion (the Ironclad's three first, then the shared ones)
+extern int kPotionCount;             // (converted mods add to it: src/modding/basemod.cpp)
 enum class PlayerClass : uint8_t;
 // PotionHelper.initialize(class): the list getRandomPotion draws from, the class's own three then the shared ones in
 // getPotions' order. Set at a run's start (and on Continue); the Ironclad's until then.
 void setPotionClass(PlayerClass c);
+extern bool (*potionAllowed)(const PotionDef*, PlayerClass);   // null: all of them; a mod that is off, or of another class: not
 int potionListSize();
 const PotionDef* potionAt(int i);
 const PotionDef* getRandomPotion(StsRandom& rng);   // PotionHelper.getRandomPotion: potions.get(rng.random(size - 1))

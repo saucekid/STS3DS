@@ -1,4 +1,5 @@
 #include "core/relic.h"
+#include "modding/modding.h"
 #include "core/unlocks.h"
 #include <cstdlib>
 #include <cstring>
@@ -55,7 +56,7 @@ void initRelicPools(RelicPools& out, RelicColor character, StsRandom& relicRng) 
     std::vector<const RelicDef*> shared, own;
     for (RelicColor col : {RelicColor::Shared, character}) {
         std::vector<const char*> keys; std::vector<const RelicDef*> defs;
-        for (int i = 0; i < kRelicDefCount; i++) if (kRelicDefs[i].color == col) { keys.push_back(kRelicDefs[i].id); defs.push_back(&kRelicDefs[i]); }
+        for (int i = 0; i < kRelicDefCount; i++) if (kRelicDefs[i].color == col && modding::relicOn(&kRelicDefs[i])) { keys.push_back(kRelicDefs[i].id); defs.push_back(&kRelicDefs[i]); }
         std::vector<int> ord; javaHashMapOrder(keys, ord);
         for (int i : ord) (col == RelicColor::Shared ? shared : own).push_back(defs[i]);
         if (character == RelicColor::Shared) break;

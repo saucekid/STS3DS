@@ -382,16 +382,20 @@ struct TreasureRoomUi : RoomUi {
         float bx = v.x(kChestX - 256 + (b[0] + b[2]) / 2.0f), by = v.y(kChestY + 256 - b[3]) - drop * v.k / kB * 0.5f;
         float w = im.subtex->width * k * sq, h = im.subtex->height * k * st;
         C2D_DrawImageAt(im, bx - w / 2, by - h, z, nullptr, k * sq, k * st);
+        if (cursedKey() && openT < 0) if (auto* ck = s.ownedRelic("Cursed Key"))   // Minty Spire: the key hangs on the chest
+            C2D_DrawImageAtRotated(Screen::relicImgL(ck->def), bx - w * 0.5f, by - h * 0.5f, z + 0.002f, -42 * 3.14159265f / 180, nullptr, 128 * v.k / 72, 128 * v.k / 72);
         if (glow) {                                                // the hover: an additive 30% copy
             C2D_ImageTint g; C2D_PlainImageTint(&g, C(255, 255, 255, 77), 0);
             additive(true); C2D_DrawImageAt(im, bx - w / 2, by - h, z + 0.001f, &g, k * sq, k * st); additive(false);
         }
     }
+    bool cursedKey() const { return modui::minty(modui::M_ALWAYS) && s.ownedRelicDef("Cursed Key") && !boss; }
     void drawSmoke(const View& v, float z) {
+        const bool cursed = cursedKey();
         soft(true);                                                // half-clear puffs: colour-only
         for (const Smoke& m : smokes) if (m.a > 0) {
             C2D_Image im = img(g_treasure, m.spr);
-            C2D_ImageTint ti; C2D_PlainImageTint(&ti, C((u8)(m.c * 0.75f), m.c, m.c, (u8)(255 * m.a)), 1);
+            C2D_ImageTint ti; C2D_PlainImageTint(&ti, cursed ? (m.av > 0 ? C(160, 32, 240, (u8)(255 * m.a)) : C(178, 34, 34, (u8)(255 * m.a))) : C((u8)(m.c * 0.75f), m.c, m.c, (u8)(255 * m.a)), 1);
             float k = m.scale * v.k / kB / kFxPack;
             drawCentred(im, v.x(m.x), v.y(m.y), z, -m.rot * 3.14159265f / 180, &ti, k, k);
         }
@@ -399,9 +403,9 @@ struct TreasureRoomUi : RoomUi {
     }
     void drawShine(const View& v, float z) {
         additive(true);
-        C2D_Image im = img(g_treasure, spr::treasure::shine);
+        C2D_Image im = img(g_treasure, spr::treasure::shine); const bool cursed = cursedKey();
         for (const Shine& e : shines) if (e.a > 0) {
-            C2D_ImageTint ti; C2D_PlainImageTint(&ti, C(255, 255, e.b, (u8)(255 * e.a)), 1);
+            C2D_ImageTint ti; C2D_PlainImageTint(&ti, cursed ? C(178, 34, (u8)std::min(255, 34 + 255 - e.b), (u8)(255 * e.a)) : C(255, 255, e.b, (u8)(255 * e.a)), 1);
             float k = e.scale * v.k / kB / kFxPack;
             drawCentred(im, v.x(e.x), v.y(e.y), z, -e.rot * 3.14159265f / 180, &ti, k * rnd(0.9f, 1.1f), k * rnd(0.7f, 1.3f));
         }

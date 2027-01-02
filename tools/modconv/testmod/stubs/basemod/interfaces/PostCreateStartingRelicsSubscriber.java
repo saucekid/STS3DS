@@ -1,0 +1,1 @@
+package basemod.interfaces; public interface PostCreateStartingRelicsSubscriber extends ISubscriber { void receivePostCreateStartingRelics(com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass c, java.util.ArrayList<String> r); }

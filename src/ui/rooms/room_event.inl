@@ -181,9 +181,10 @@ struct EventRoomUi : RoomUi {
         s.screenShake(n < 5 ? 20 : n < 20 ? 50 : 100);                 // StrikeEffect, by the damage
         if (P().currentHealth <= 0) { dead = true; deadT = 0; }
     }
-    void loseMaxHp(int n) { P().maxHealth = std::max(1, P().maxHealth - n); P().currentHealth = std::min(P().currentHealth, P().maxHealth); hitT = 1;
+    void loseMaxHp(int n) { n = -modMaxHp(-n); if (n <= 0) { if (n < 0) { raiseMaxHp(P().maxHealth, P().currentHealth, -n); healT = 1; s.healSfx(); } return; }
+                            P().maxHealth = std::max(1, P().maxHealth - n); P().currentHealth = std::min(P().currentHealth, P().maxHealth); hitT = 1;
                             nums.push_back({kImgCX, kImgCY - 10, -30, 1.2f, "-" + num(n) + " " + tr("Max HP"), kRed}); }
-    void gainMaxHp(int n) { if (Screen::fullBelly()) return; P().maxHealth += n; P().currentHealth += n; healT = 1; s.healSfx();
+    void gainMaxHp(int n) { if (Screen::fullBelly()) return; n = modMaxHp(n); if (n <= 0) { raiseMaxHp(P().maxHealth, P().currentHealth, n); return; } P().maxHealth += n; P().currentHealth += n; healT = 1; s.healSfx();
                             nums.push_back({kImgCX, kImgCY - 20, -40, 1.2f, "+" + num(n) + " " + tr("Max HP"), kGreen}); }
     // ShowCardAndObtainEffect: the card into the master deck at once, shown in the middle, then down into the deck
     void obtainCard(const CardDef* d, int up = 0) {
@@ -955,7 +956,7 @@ struct EventRoomUi : RoomUi {
                     if (s.potionBlocked()) {}                            // Sozu flashes
                     else {
                         const PotionDef* p = getRandomPotion(s.potionRng);   // PotionHelper.getRandomPotion
-                        for (int k = 0; k < s.potSlots(); k++) if (!s.potions[k]) { s.potions[k] = p; s.potFlash[k] = 1; s.playPotionSound(); break; }
+                        for (int k = 0; k < s.potSlots(); k++) if (!s.potions[k]) { s.potions[k] = p; s.potFlash[k] = 1; s.playPotionSound(); s.potionGot(p); break; }
                     }
                 } else if (b == 1) { damage(skullCost[1]++, nullptr); setBody(std::string(D(6)) + D(2)); gainGold(90); }
                 else if (b == 2) {
@@ -1596,7 +1597,7 @@ struct EventRoomUi : RoomUi {
         { static float w = 0; if (dev::enddemo && dialogShown && (w += dt) > (screen == 4 ? 4 : 2.5f)) { w = 0; heartChoose(); } }
 #endif
         if (leaveT >= 0) {
-            leaveT = std::max(0.0f, leaveT - dt); leaveA = ease::lerp(leaveA, 1, dt * 3);
+            leaveT = std::max(0.0f, leaveT - dt); leaveA = ease::follow(leaveA, 1, dt * 3);
             nst->timeScale = ease::lerp(0.8f, 1.5f, ease::fade(leaveT / 3));
         }
         const float before = beatT; beatT += dt * nst->timeScale;

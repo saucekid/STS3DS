@@ -1,0 +1,6 @@
+// The mod code's instructions: one 32-bit word each, the operation, a byte `a` and 16 bits `b`. tools/modconv/convert.py reads
+// this list for their numbers; a change here makes mods converted before it unreadable (bump kModFormat in both).
+OP(NOP) OP(LDC) OP(ICONST) OP(ACONST) OP(LOAD) OP(STORE) OP(ALOADX) OP(ASTOREX) OP(POP) OP(POP2) OP(DUP) OP(DUP_X1) OP(DUP_X2) OP(DUP2) OP(DUP2_X1) OP(SWAP)
+OP(ADD) OP(SUB) OP(MUL) OP(DIV) OP(REM) OP(NEG) OP(SHL) OP(SHR) OP(USHR) OP(AND) OP(OR) OP(XOR) OP(IINC) OP(CONV) OP(CMP)
+OP(IF) OP(IFI) OP(IFA) OP(IFNULL) OP(GOTO) OP(SWITCH) OP(RET) OP(RETV) OP(GETS) OP(PUTS) OP(GETF) OP(PUTF)
+OP(INVV) OP(INVS) OP(INVT) OP(INDY) OP(NEW) OP(NEWARR) OP(LEN) OP(CAST) OP(INSTOF) OP(THROW)

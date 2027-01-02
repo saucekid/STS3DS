@@ -1,0 +1,1 @@
+package basemod.interfaces; public interface PostPowerApplySubscriber extends ISubscriber { void receivePostPowerApplySubscriber(com.megacrit.cardcrawl.powers.AbstractPower p, com.megacrit.cardcrawl.core.AbstractCreature t, com.megacrit.cardcrawl.core.AbstractCreature s); }

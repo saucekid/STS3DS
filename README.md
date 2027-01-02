@@ -59,6 +59,33 @@ pip install -r tools/builder/requirements.txt
 make dev=0 && python tools/builder/make_exe.py sts3ds.elf
 ```
 
+## Updates
+
+The game looks for a new version when it starts and offers to install it. An update holds only the port's own program, a few MB, and goes over the full game you built: your saves stay. It needs the `.cia` build of version 1.1.0 or newer, so build once more with the current builder if yours is older. Now and then an update changes art or sound; then the game says that a new full build is needed.
+
+You can also install `sts3ds-update.cia` from the [releases page](https://github.com/saucekid/STS3DS/releases) with FBI. It doesn't run on its own. Players of the `.3dsx` build again instead.
+
+## PC mods
+
+The easy way is in the game: **Mods** in the main menu, then **Workshop**. It lists the mods in the [workshop repository](https://github.com/saucekid/STS3DS-Workshop) and installs them. Turn mods on or off in the same place; X or the gear opens a mod's options.
+
+To convert one yourself you need the [source setup](#build-from-source):
+
+1. Drag the mod's `.jar` onto `tools/modconv/convert.cmd`.
+2. Copy the folder it makes in `build/mods/` to `/3ds/sts3ds/mods/` on the SD card.
+
+It converts cards, relics, potions, keywords, and the powers and actions they use, with BaseMod's event hooks, live card numbers, card modifiers, starting deck and relic changes, and saved relic data. New characters, monsters, events, orbs and screens, and patches to the PC game's own code, are not converted. Cards from a mod's own character go to the Ironclad (`--class green`, `blue` or `purple` for another). Anything it has to leave out is listed in the folder's `report.txt`, with the reason. Runs with such mods keep their own save and earn no achievements.
+
+Three mods that only patch the PC game are built into the port instead, and their files switch them on. They use your normal saves, and achievements stay on.
+
+| Mod | By | What it does here |
+| --- | --- | --- |
+| [Minty Spire](https://github.com/erasels/mintySpire) | erasels | Summed damage, boss health marks, shop and card hints, and more |
+| [Ragdoll Physics](https://github.com/Cany0udance/RagdollPhysics) | Cany0udance | The dead are thrown, tumble and fall apart |
+| [SuperFastMode](https://github.com/Skrelpoid/SuperFastMode) | Skrelpoid | Fights run two or three times as fast |
+
+Libraries such as BaseMod and StSLib aren't needed. A folder made by the converter can hold code from the mod and from the game, so keep it to yourself. To share a mod, see the [workshop's page](https://github.com/saucekid/STS3DS-Workshop#sharing-a-mod).
+
 ## Build from source
 
 Needs devkitPro (3DS), makerom, bannertool, Python 3, ffmpeg, and your own copy's extracted assets in `sts-assets/` and decompiled source in `sts/`.
@@ -72,7 +99,7 @@ make assets && make dev=0 cia
 
 ---
 
-Built with devkitPro, citro3d, citro2d, makerom and [3ds-bannertool](https://github.com/carstene1ns/3ds-bannertool).
+Built with devkitPro, citro3d, citro2d, curl, Mbed TLS, makerom and [3ds-bannertool](https://github.com/carstene1ns/3ds-bannertool).
 Slay the Spire is © Mega Crit. Unofficial fan project; not affiliated.
 
 *Made with a lot of help from AI (Claude). I'm a college student and didn't have the time to write all of it by hand.*

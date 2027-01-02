@@ -168,7 +168,7 @@ struct RestRoomUi : RoomUi {
                 Flame& f = flames[i];
                 if (f.delay > 0) { f.delay -= dt; i++; continue; }
                 f.x += f.vx * dt; f.y += f.vy * dt;
-                f.vy = std::fabs(f.vy - f.vy2) < 0.01f ? f.vy2 : ease::lerp(f.vy, f.vy2, dt * 3);   // slowColorLerpSnap
+                f.vy = std::fabs(f.vy - f.vy2) < 0.01f ? f.vy2 : ease::follow(f.vy, f.vy2, dt * 3);   // slowColorLerpSnap
                 if (f.spr < 0) {
                     if ((f.dur -= dt) < 0) { flames.erase(flames.begin() + i); continue; }
                     f.a = 0.8f * ease::pow2Out(f.dur); i++; continue;
@@ -182,7 +182,7 @@ struct RestRoomUi : RoomUi {
             }
             for (auto& o : opts) {
                 float target = (&o - &opts[0]) == focus && o.usable && !selected ? 1.0f : 0.9f;
-                o.scale = std::fabs(o.scale - target) < 0.003f ? target : ease::lerp(o.scale, target, dt * 7.5f);   // scaleLerpSnap
+                o.scale = std::fabs(o.scale - target) < 0.003f ? target : ease::follow(o.scale, target, dt * 7.5f);   // scaleLerpSnap
             }
         }
         if (selected && !hidden && (hideTimer -= dt) < 0) hidden = true;
@@ -319,10 +319,13 @@ struct RestRoomUi : RoomUi {
         }
 #endif
     }
+    // A mod can leave the fire open for another option (BaseMod: somethingSelected = publishPostCampfire()), once this one is over
+    bool again = false;
+    bool busy() const { return sleepT >= 0 || smithT >= 0 || liftT >= 0 || tokeT >= 0 || recallT >= 0 || s.viewPile == 5; }
     void cutFire() { if (fireVol >= 1) { fireVol = 0; sfx::loopFadeOut(); } }
     void use(int i) {
-        if (i < 0 || i >= (int)opts.size() || selected || !opts[i].usable) return;
-        selected = true; hideTimer = 0.5f; usedI = i; usedT = 0;
+        if (i < 0 || i >= (int)opts.size() || selected || busy() || !opts[i].usable) return;
+        again = !sts::modding::onCampfire(s.c.get()); selected = !again; focus = again ? -1 : focus; hideTimer = 0.5f; usedI = i; usedT = 0;
         const char* const did = opts[i].kind == Rest ? "REST" : opts[i].kind == Recall ? "RECALL" : opts[i].kind == Dig ? "DIG" : nullptr;   // addCampfireChoiceData
         if (did && !s.run.path.empty()) s.run.path.back().rest = did;
         if (opts[i].kind == Rest) {
@@ -387,7 +390,8 @@ struct RestRoomUi : RoomUi {
     }
     bool input(u32 down, u32 up, u32 held) override {
         (void)up; (void)held;
-        if (complete || selected) return false;
+        if ((complete && !again) || selected || busy() || (again && s.rwMode && !s.rwBare)) return false;
+        if (complete && focus < 0 && (down & KEY_A)) return false;               // Proceed's
         int n = (int)opts.size();
         if (down & KEY_DLEFT) { focus = focus <= 0 ? n - 1 : focus - 1; sfx::play("UI_HOVER"); return true; }
         if (down & KEY_DRIGHT) { focus = focus < 0 || focus >= n - 1 ? 0 : focus + 1; sfx::play("UI_HOVER"); return true; }
@@ -629,6 +633,10 @@ struct RestRoomUi : RoomUi {
                 if (!o.usable) {                                    // the shading back, multiplied, so the art reads grey, not flat
                     C2D_ImageTint sd; C2D_PlainImageTint(&sd, C(255, 255, 255, (u8)(110 * a)), 0.35f);
                     C2D_DrawImageAtRotated(im, x, y, 0.103f, 0, &sd, k, k);
+                }
+                if (o.kind == Rest && o.usable && modui::minty(modui::M_ALWAYS)) {   // RestButtonRelics: what resting will use
+                    float rx = x; const float ry = y - 64 * v.k; C2D_ImageTint rt; C2D_AlphaImageTint(&rt, a);
+                    for (const char* id : {"Regal Pillow", "Dream Catcher"}) if (auto* r = s.ownedRelic(id)) { C2D_DrawImageAtRotated(Screen::relicImg(r->def), rx, ry, 0.1035f, 0, &rt, 0.9f, 0.9f); rx += 43 * v.k; }
                 }
                 // the label, top-aligned at cY - 60 - 50 * scale (topPanelInfoFont): GOLD, LIGHT_GRAY when unusable
                 u32 lc = o.usable ? kGold : C(191, 191, 191);

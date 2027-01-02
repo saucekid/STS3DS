@@ -77,7 +77,7 @@ void dailyTop(float z, float a) {
         drawRuns(tl, F_BODY, x, 136, ui::lineHeight(F_BODY) + 1, zt, a, 0, true);
     } else {
         ringMid(F_REG, spr::kCustomText[2], x, 142, zt, al(kGold, a), 0, kRingLabel);
-        ringMid(F_REG, spr::kCharName[(int)dyCls], x, 160, zt, al(kCream, a), 0, kRingLabel);
+        ringMid(F_REG, s.mintyName((PlayerClass)dyCls, spr::kCharName[(int)dyCls], false), x, 160, zt, al(kCream, a), 0, kRingLabel);
     }
     ringMid(F_SMALL, spr::kDailyText[15], x, 222, zt, al(kCream, a), 0, kRingLabel);
 }
@@ -167,7 +167,7 @@ void modesInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
     if (down & KEY_A) { if (cuFocus == 1) { sfx::play("UI_CLICK_1", 1, 0.9f); cuAsc = !cuAsc; } else if (cuFocus == 2) openSeedPanel(); else if (cuFocus > 2) cuToggle(cuFocus - 3); }
 }
 void modesTick(float dt) {
-    modeA = ease::lerp(modeA, state == MODES || (state == FADING && modeA > 0.5f) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+    modeA = ease::follow(modeA, state == MODES || (state == FADING && modeA > 0.5f) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
     if (state == MODES && modeKind == 1 && (int64_t)std::time(nullptr) / 86400 != dyDay) rollDaily();   // midnight
     if (cuDragY < 0 && std::fabs(cuVel) > 1) { cuScroll = std::max(0.0f, std::min(cuMax(), cuScroll + cuVel * dt)); cuVel *= 0.94f; }
 }
@@ -184,7 +184,7 @@ void customTop(float z, float a) {
         drawCentred(Screen::extraImg({false, m.mod}, 2), 200, 96, z + 0.004f, 0, &t, 0.8125f, 0.8125f);
         shadowedMid(F_BIG, spr::kRunMods[m.mod].name, 200, 128, z + 0.004f, al(m.col, a), 1);
         ui::drawWrapped(F_BODY, spr::kRunMods[m.mod].desc, 50, 144, 300, z + 0.004f, al(kCream, a), 1, false);
-    } else shadowedMid(F_BIG, spr::kCharName[cuCls], 200, 110, z + 0.004f, al(kCream, a), 1);
+    } else shadowedMid(F_BIG, s.mintyName((PlayerClass)cuCls, spr::kCharName[cuCls], false), 200, 110, z + 0.004f, al(kCream, a), 1);
     int n = 0; for (auto& m : cuMods) n += (cuOn >> m.mod) & 1;   // the ticked ones, in a row along the foot
     const float step = n > 1 ? std::min(24.0f, 360.0f / (n - 1)) : 0; float x = 200 - (n - 1) * step / 2;
     for (auto& m : cuMods) if (cuOn & modBit(m.mod)) { C2D_ImageTint t; C2D_AlphaImageTint(&t, a); drawCentred(Screen::extraImg({false, m.mod}, 0), std::floor(x), 220, z + 0.004f, 0, &t, 1, 1); x += step; }

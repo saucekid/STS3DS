@@ -149,6 +149,7 @@ struct DrawItem {
     Blend blend;
     Color color;                             // slot colour x attachment colour (straight, not premultiplied)
     int firstVertex, vertexCount;            // into Skeleton::world (x, y pairs)
+    int slot;
 };
 
 class Skeleton {
@@ -166,6 +167,7 @@ public:
     void finish();
     // After pose() or finish(): what to draw, in order, with world vertices in `world` (y up, skeleton origin at 0, 0).
     const std::vector<DrawItem>& drawList() const { return items; }
+    std::vector<DrawItem>& drawItems() { return items; }   // to draw it otherwise than posed (ragdoll.h)
     std::vector<float> world;
     // Axis-aligned bounds of the drawn vertices of the last pose.
     void bounds(float& minX, float& minY, float& maxX, float& maxY) const { minX = box[0]; minY = box[1]; maxX = box[2]; maxY = box[3]; }

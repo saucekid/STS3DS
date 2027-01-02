@@ -60,6 +60,7 @@ struct SlaverRed : Monster {
     void changeState(Combat&, const char* state) override;
 };
 // Looter and Mugger: stolenGold goes back into the rewards if it dies
+int echoDoubled(const Power* p);      // EchoPower.cardsDoubledThisTurn
 struct Thief : Monster { int goldAmt = 15, slashCount = 0, stolenGold = 0; };
 struct Looter : Thief {
     Looter(Combat& c, float x, float y);

@@ -1,5 +1,7 @@
 // Relic effects, by Java class, ported from each relic's hooks. A relic missing here is "not ported" (relicPorted):
 // it is still drawn from the pools and can be owned, it just does nothing yet. Add a relic by giving it an entry.
+#include "modding/relichooks.h"
+#include "modding/vm.h"
 #include <algorithm>
 #include <cstring>
 #include "core/lang.h"
@@ -492,7 +494,7 @@ void charonsAshes(Combat& c, int s, Card&) {       // Charon's Ashes: 3 damage t
 void faceOfCleric(Combat& c, int s) {               // onVictory: increaseMaxHp(1, true)
     flash(c, s);
     if (blight(BL_FULL_BELLY)) return;
-    c.player.maxHealth += 1; int b = c.player.currentHealth; c.player.heal(c, 1); c.log(CombatEvent::Heal, &c.player, c.player.currentHealth - b);
+    gainMaxHp(c, 1);
 }
 void gremlinMask(Combat& c, int s) {               // atBattleStart: Weak 1 on the player
     flash(c, s); above(c, s);
@@ -586,7 +588,7 @@ void nilrysCodex(Combat& c, int s) {
 }
 
 // ---- onEquip: AbstractCreature.increaseMaxHp(amount, true) raises max HP and heals the same amount
-void maxHp(RelicRun& r, int n) { if (blight(BL_FULL_BELLY)) return; r.maxHp += n; r.hp = r.hp + n > r.maxHp ? r.maxHp : r.hp + n; }
+void maxHp(RelicRun& r, int n) { if (blight(BL_FULL_BELLY)) return; raiseMaxHp(r.maxHp, r.hp, modMaxHp(n)); }
 
 struct Entry {
     const char* cls;
@@ -854,7 +856,7 @@ const Entry kEntries[] = {
     {.cls = "QuestionCard"},
     {.cls = "WhiteBeast"},             // the X-cost cards add 2
     {.cls = "StrangeSpoon"},          // UseCardAction
-    {.cls = "Waffle", .equip = [](RelicRun& r) { const bool full = blight(BL_FULL_BELLY); if (!full) r.maxHp += 7; r.hp = full ? std::min(r.maxHp, r.hp + r.maxHp / 2) : r.maxHp; }},
+    {.cls = "Waffle", .equip = [](RelicRun& r) { const bool full = blight(BL_FULL_BELLY); if (!full) r.maxHp = std::max(1, r.maxHp + modMaxHp(7)); r.hp = full ? std::min(r.maxHp, r.hp + r.maxHp / 2) : r.maxHp; }},
     // the Ironclad's
     {.cls = "Brimstone", .turnStart = brimstone},
     {.cls = "ChampionsBelt"},         // ApplyPowerAction calls its onTrigger
@@ -875,7 +877,18 @@ const Entry kEntries[] = {
     {.cls = "SelfFormingClay", .hpLost = selfFormingClay},
     {"RedSkull", nullptr, redSkullStart, stopPulse, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, redSkullBloodied, redSkullNotBloodied},
 };
+// a converted mod's relic: one entry for all of them, its functions find the mod's own class (src/modding/bridge.cpp)
+const Entry* modEntry(const RelicDef* r) {
+    static Entry e = [] {
+        const modding::RelicHooks h = modding::relicHooks(); Entry e{""};
+        e.preDraw = h.preDraw; e.battleStart = h.battleStart; e.victory = h.victory; e.preBattle = h.preBattle; e.turnStart = h.turnStart; e.useCard = h.useCard; e.endTurn = h.endTurn; e.hpLost = h.hpLost;
+        e.bloodied = h.bloodied; e.notBloodied = h.notBloodied; e.attackChange = h.attackChange; e.usePotion = h.usePotion; e.canPlay = h.canPlay; e.playCard = h.playCard; e.exhaust = h.exhaust; e.manualDiscard = h.manualDiscard;
+        e.heal = h.heal; e.spawn = h.spawn; e.postDraw = h.postDraw; e.attacked = h.attacked; e.loseHpLast = h.loseHpLast; e.monsterDeath = h.monsterDeath; e.refreshHand = h.refreshHand; e.damageModify = h.damageModify;
+        e.shuffle = h.shuffle; e.blockBroken = h.blockBroken; e.gainedBlock = h.gainedBlock; return e; }();
+    e.counter = modding::relicCounterOf(r); e.energy = modding::relicEnergyOf(r); e.handSize = modding::relicHandOf(r); return &e;
+}
 const Entry* entry(const RelicDef* r) {
+    if (r && modding::modOfRelic(r)) return modEntry(r);
     if (r) for (auto& e : kEntries) if (!std::strcmp(e.cls, r->cls)) return &e;
     return nullptr;
 }

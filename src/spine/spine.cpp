@@ -1070,7 +1070,7 @@ void Skeleton::finish() {
         const Attachment* a = sl.attachment;
         if (!a || (a->type != AttachmentType::Region && a->type != AttachmentType::Mesh)) continue;
         DrawItem it;
-        it.attachment = a; it.page = a->page; it.blend = data.slots[si].blend;
+        it.attachment = a; it.slot = si; it.page = a->page; it.blend = data.slots[si].blend;
         it.color = {sl.color.r * a->color.r, sl.color.g * a->color.g, sl.color.b * a->color.b, sl.color.a * a->color.a};
         it.firstVertex = (int)world.size() / 2;
         if (a->type == AttachmentType::Region) {

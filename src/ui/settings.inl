@@ -251,7 +251,7 @@ void settingsTick() {
 #endif
     st.a = std::min(1.0f, st.a + dt / 0.2f);
     if (st.input) inA = std::min(1.0f, inA + dt / 0.2f);
-    st.popA = ease::lerp(st.popA, st.pop ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 3));
+    st.popA = ease::follow(st.popA, st.pop ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 3));
     if (st.bench > 0) st.bench = std::max(0.0f, st.bench - dt);
 }
 

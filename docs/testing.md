@@ -126,3 +126,7 @@
 - Run History: `historyTests()` (the floor notes, the file, a torn block). On screen: `home=1` with a
   `sdmc:/3ds/sts3ds/history.txt` (core/runhistory.cpp has the format), Statistics unlocked in prefs.txt; Run History is Statistics' second
   panel (`press=DA..>A` with no save, `DDA..>A` with one; `<A` for Character Stats).
+
+## Mods
+`bash tools/modconv/testmod/build.sh && python tools/modconv/convert.py build/mods/ExampleMod.jar`, then `make test`: each card and relic of the example mod against what its Java says, 300 fights at random, 20,000 damaged files.
+MintySpire: seen in the emulator only, scene by scene (dev `fight=`, `room=`, `relics=`, `deck=`); `mintyspire.<option>=0|1` in `mods.txt` sets an option.

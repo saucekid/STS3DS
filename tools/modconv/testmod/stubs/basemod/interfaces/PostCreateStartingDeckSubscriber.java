@@ -1,0 +1,1 @@
+package basemod.interfaces; public interface PostCreateStartingDeckSubscriber extends ISubscriber { void receivePostCreateStartingDeck(com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass c, com.megacrit.cardcrawl.cards.CardGroup g); }

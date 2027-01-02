@@ -1,5 +1,10 @@
 #include <atomic>
 #include <malloc.h>
+#include <dirent.h>
+#include "modding/modding.h"
+#include "net/changes.h"
+#include "net/updater.h"
+#include "net/workshop.h"
 #include "platform/disk.h"
 #include <new>
 #include "core/lang.h"
@@ -36,6 +41,7 @@
 #include "audio/sfx.h"
 #include "audio/music.h"
 #include "spine/anim_state.h"
+#include "spine/ragdoll.h"
 #include <cstdlib>
 #include <cmath>
 #include <map>
@@ -145,13 +151,14 @@ inline std::string key(const char* k) { return std::string("ACH.") + k; }
 inline bool has(const char* k) { return g_prefs.get(key(k).c_str(), 0) != 0; }
 inline int index(const char* k) { for (int i = 0; i < (int)(sizeof spr::kAchItems / sizeof spr::kAchItems[0]); i++) if (!std::strcmp(spr::kAchItems[i].key, k)) return i; return -1; }
 inline int count() { int n = 0; for (auto& it : spr::kAchItems) n += has(it.key); return n; }
+inline bool modsInPlay = false;                       // a converted mod is on (modui)
 inline void put(const char* k) {
     if (has(k)) return;
     g_prefs.put(key(k).c_str(), 1);
     if (int i = index(k); i >= 0) toasts.push_back({i, 0.0f});
 }
 inline void unlock(const char* k) {                   // UnlockTracker.unlockAchievement: standard runs only
-    if (g_seededRun) return;
+    if (g_seededRun || modsInPlay) return;             // (the PC game gives none with mods either)
     put(k);
     if (count() >= 45) put("ETERNAL_ONE");            // allAchievementsExceptPlatinumUnlocked
 }
@@ -309,7 +316,10 @@ inline u32 map(u32 k) {
 }
 inline int glyph(int i) { for (int a = 0; a <= kProceed; a++) if (kGlyph[a] == i) return a != kProceed && phys[a] == kProceed ? spr::btn_selsmall : kGlyph[phys[a]]; return i; }
 }
+#include "ui/modui.inl"
+const char* encounterNameOf(const std::string& key);   // history.inl's
 C2D_Image img(C2D_SpriteSheet sh, int i) {
+    if (sh == g_sheet && i >= modui::kIcon) return C2D_SpriteSheetGetImage(modui::icons[(i - modui::kIcon) / 2].sh, (i - modui::kIcon) & 1);
     if (keymap::moved && sh == g_sheet && i >= spr::btn_a && i <= spr::btn_select) i = keymap::glyph(i);
     if (sh == g_sheet && i >= spr::kBigExtra) return C2D_SpriteSheetGetImage(g_powbig, i - spr::kBigExtra);
     if (sh == g_sheet && i >= spr::kEndExtra) return C2D_SpriteSheetGetImage(g_ending, i - spr::kEndExtra);
@@ -364,6 +374,7 @@ const CardText* sheetCard(const Card* c) {
     return nullptr;
 }
 const spr::CardDesc* cardDesc(const Card* c) {
+    if (const spr::CardDesc* d = modui::desc(c->def)) return d;
     static std::vector<const spr::CardDesc*> known;   // by the card's place in kCardDefs: asked for many times a frame
     if (known.empty()) {
         known.assign(kCardDefCount, nullptr);
@@ -374,7 +385,13 @@ const spr::CardDesc* cardDesc(const Card* c) {
     return nullptr;
 }
 // The card's name (localization cards.json NAME).
-const char* cardName(const Card* c) { if (c->isLocked) return spr::kSingleCardViewText[4]; if (c->unseen) return spr::kSingleCardViewText[5]; const spr::CardDesc* d = cardDesc(c); return d ? d->name : c->def->id; }
+const char* cardName(const Card* c) {
+    if (c->isLocked) return spr::kSingleCardViewText[4];
+    if (c->unseen) return spr::kSingleCardViewText[5];
+    const spr::CardDesc* d = cardDesc(c); const char* n = d ? d->name : c->def->id;
+    if (!sts::modding::hasCardText(c)) return n;
+    static std::string s[4]; static int at = 0; at = (at + 1) % 4; s[at] = sts::modding::cardText(c, n, true); return s[at].c_str();   // (two can be compared)
+}
 // what follows an upgraded card's name: "+", or "+2" (SearingBlow.upgrade: always the count)
 std::string upMark(const Card* c) { return !c->upgraded ? "" : !std::strcmp(c->def->id, "Searing Blow") ? "+" + std::to_string(std::max(1, c->timesUpgraded)) : "+"; }
 // Every other card's face lives in romfs/cards/<id>.t3x (small, then large; tools/pack_proto.py card_file), loaded the
@@ -383,6 +400,7 @@ std::string upMark(const Card* c) { return !c->upgraded ? "" : !std::strcmp(c->d
 struct CardArt { const CardDef* def; C2D_SpriteSheet sh; std::string locked = {}; u32 used = 0; };   // locked: a locked face's file, def null
 std::vector<CardArt> g_cardArt; std::vector<C2D_SpriteSheet> g_cardArtFree; u32 g_artFrame = 0;   // used: the frame it was last asked for
 std::string cardPath(const CardDef* d) {
+    if (std::string m = modui::cardPath(d); !m.empty()) return m;
     std::string f = "romfs:/cards/"; for (const char* p = d->id; *p; p++) f += std::isalnum((unsigned char)*p) ? *p : '_';
     return f + ".t3x";
 }
@@ -481,7 +499,8 @@ C2D_SpriteSheet relicSheet(int idx) {
         g_relicArt.erase(g_relicArt.begin() + o);
     }
     char path[40]; std::snprintf(path, sizeof path, "romfs:/relics/%03d.t3x", idx);
-    C2D_SpriteSheet sh = C2D_SpriteSheetLoad(path);
+    const int mr = idx - sts::modding::ownRelics();
+    C2D_SpriteSheet sh = C2D_SpriteSheetLoad(mr >= 0 && mr < (int)modui::relPaths.size() ? modui::relPaths[mr].c_str() : path);
     if (sh) C3D_TexSetFilter(C2D_SpriteSheetGetImage(sh, 0).tex, GPU_LINEAR, GPU_LINEAR);
     g_relicArt.push_back({idx, sh, g_relicUse});
     return sh;
@@ -525,7 +544,7 @@ C2D_Image cardImage(const Card* c, bool large) {
 // card's damage / block / magic number, NL a line break; words in the keyword dictionary render gold. An upgraded card
 // whose upgrade() sets rawDescription = UPGRADE_DESCRIPTION reads that text.
 const Combat* g_costFight = nullptr;   // the fight whose powers can make a card free (Swivel), for the cost it shows
-const char* cardTemplate(const Card* c) {
+const char* cardOwnTemplate(const Card* c) {
     if (c->isLocked || c->unseen) return "";
     const spr::CardDesc* d = cardDesc(c);
     if (!d) return "";
@@ -540,6 +559,10 @@ const char* cardTemplate(const Card* c) {
     s = std::string(base) + d->ext[0] + std::to_string(c->textCount) + (c->textCount == 1 ? d->ext[1] : d->ext[2]);
     return s.c_str();
 }
+const char* cardTemplate(const Card* c) {                // with what a mod's modifiers on it add
+    const char* t = cardOwnTemplate(c); if (!sts::modding::hasCardText(c)) return t;
+    static std::string s[2]; static int at = 0; at ^= 1; s[at] = sts::modding::cardText(c, t, false); return s[at].c_str();
+}
 void loadShopSheet() {
     char path[32]; const char* own = lang::kAll[lang::now].shop; std::snprintf(path, sizeof path, "romfs:/gfx/shop%s%s.t3x", *own ? "_" : "", own);
     g_shop = C2D_SpriteSheetLoad(path);
@@ -547,10 +570,10 @@ void loadShopSheet() {
 ui::Font flavorFont() { return lang::english() ? F_TINY : ui::F_QUOTE; }   // the small pixel face has only English's letters
 const spr::KeywordTip* keyword(const std::string& w) {   // a word as card text writes it (lang::lower)
     if (!w.empty()) for (auto& k : spr::kKeywordTips) if (w == k.name) return &k;
-    return nullptr;
+    return w.empty() ? nullptr : modui::keyword(w);
 }
 const spr::KeywordTip* keywordOf(const char* key) { for (auto& k : spr::kKeywordTips) if (!std::strcmp(k.key, key)) return &k; return nullptr; }
-struct Run { std::string s; u32 col; float pad = 0; int icon = -1; };   // pad: the word gap after it; icon: [R] (a sprite)
+struct Run { std::string s; u32 col; float pad = 0; int icon = -1; bool struck = false; };   // pad: the word gap after it; icon: [R] (a sprite)
 // [R] in card text: the colour's small energy orb (AbstractCard.renderSmallEnergy, orb_red), sized to the font.
 float runWidth(ui::Font f, const Run& r) { return r.icon >= 0 ? (f == F_CARD ? 9.0f : 12.0f) : textWidth(f, r.s.c_str()); }
 struct TextLine { std::vector<Run> runs; float w = 0; };
@@ -573,6 +596,7 @@ std::vector<TextLine> layoutRich(const char* p, ui::Font f, float boxW, const Ri
         if (tok == "NL") { lines.emplace_back(); continue; }
         std::vector<Run> word;
         u32 mark = 0;
+        const char diff = tok[0] == '\1' || tok[0] == '\2' ? tok[0] : 0; if (diff) tok.erase(0, 1);   // upgradeDiff: added, taken away
         if (tok.size() > 2 && tok[0] == '#') {
             switch (tok[1]) { case 'y': mark = kGold; break; case 'b': mark = C(135, 206, 235); break;
                               case 'r': mark = kRed; break; case 'g': mark = kGreen; break; case 'p': mark = C(238, 130, 238); break; default: break; }
@@ -585,7 +609,7 @@ std::vector<TextLine> layoutRich(const char* p, ui::Font f, float boxW, const Ri
         } else if (tok.size() > 1 && tok[0] == '*') {              // *Wound: a card name, in gold (renderDescription)
             word.push_back({tok.substr(1), kGold});
         } else if (x.c && tok.size() >= 3 && tok[0] == '!' && tok[2] == '!') {
-            const Card* c = x.c; int v = 0, base = 0, was = 0;
+            const Card* c = diff == '\2' && x.before ? x.before : x.c; int v = 0, base = 0, was = 0;
             switch (tok[1]) { case 'D': v = c->damage; base = c->baseDamage; was = x.before ? x.before->baseDamage : base; break;
                               case 'B': v = c->block; base = c->baseBlock; was = x.before ? x.before->baseBlock : base; break;
                               default: v = c->magicNumber; base = c->baseMagicNumber; was = x.before ? x.before->baseMagicNumber : base; }
@@ -593,12 +617,22 @@ std::vector<TextLine> layoutRich(const char* p, ui::Font f, float boxW, const Ri
             if (x.before && base != was) { v = base; col = kGreen; }
             word.push_back({std::to_string(v), col});
             if (tok.size() > 3) word.push_back({tok.substr(3), x.base});
+        } else if (size_t a = 0, b = 0; x.c && (b = tok.rfind('!')) != std::string::npos && (a = tok.find('!')) + 1 < b) {   // BaseMod's: (.*)!(.+)!(.*)
+            const std::string key = tok.substr(a + 1, b - a - 1); int v = 0, base = 0; bool up = false;
+            if (a) word.push_back({tok.substr(0, a), x.base});
+            if (key == "D" || key == "B" || key == "M") { v = key == "D" ? x.c->damage : key == "B" ? x.c->block : x.c->magicNumber; base = key == "D" ? x.c->baseDamage : key == "B" ? x.c->baseBlock : x.c->baseMagicNumber; }
+            else if (!sts::modding::cardNumberOf(key, x.c, v, base, up)) { word.push_back({tok.substr(a), x.base}); b = tok.size(); }
+            if (b < tok.size()) {
+                word.push_back({std::to_string(v), v > base || (x.before && up) ? kGreen : v < base ? kRed : x.base});
+                if (b + 1 < tok.size()) word.push_back({tok.substr(b + 1), x.base});
+            }
         } else {
             const size_t end = lang::wordEnd(tok); std::string core = tok.substr(0, end);
             u32 col = mark ? mark : (x.autoKeywords && keyword(lang::lower(core))) ? kGold : 0;
             if (col && !core.empty()) { word.push_back({core, col}); if (end < tok.size()) word.push_back({tok.substr(end), x.base}); }
             else word.push_back({tok, x.base});
         }
+        if (diff) for (auto& r : word) { r.col = diff == '\1' ? C(127, 255, 0) : C(255, 101, 99); r.struck = diff == '\2'; }
         float ww = 0; for (auto& r : word) ww += runWidth(f, r);
         TextLine* L = &lines.back();
         if (!L->runs.empty() && L->w + space + ww > boxW) { lines.emplace_back(); L = &lines.back(); }
@@ -609,14 +643,35 @@ std::vector<TextLine> layoutRich(const char* p, ui::Font f, float boxW, const Ri
     while (lines.size() > 1 && lines.back().runs.empty()) lines.pop_back();
     return lines;
 }
+// Minty Spire's upgrade preview: the two texts as one, what the upgrade adds marked \1 and what it takes away \2 (the longest run of
+// words in both stays plain)
+std::string upgradeDiff(const char* was, const char* now) {
+    auto words = [](const char* p) { std::vector<std::string> v; while (*p) { while (*p == ' ') p++; const char* e = p; while (*e && *e != ' ') e++; if (e > p) v.push_back({p, e}); p = e; } return v; };
+    const auto a = words(was), b = words(now); const int n = a.size(), m = b.size();
+    std::vector<u8> t((n + 1) * (m + 1)); auto T = [&](int i, int j) -> u8& { return t[i * (m + 1) + j]; };
+    for (int i = n - 1; i >= 0; i--) for (int j = m - 1; j >= 0; j--) T(i, j) = a[i] == b[j] ? T(i + 1, j + 1) + 1 : std::max(T(i + 1, j), T(i, j + 1));
+    if (!T(0, 0)) return now;                                // nothing in common
+    std::string s;
+    for (int i = 0, j = 0; i < n || j < m;) {
+        if (i < n && j < m && a[i] == b[j]) { s += a[i++] + " "; j++; }
+        else if (i < n && (j >= m || T(i + 1, j) >= T(i, j + 1))) { if (a[i] != "NL") s += "\2" + a[i] + " "; i++; }
+        else { s += (b[j] == "NL" ? "" : "\1") + b[j] + " "; j++; }
+    }
+    return s;
+}
 std::vector<TextLine> layoutCardText(const Card* c, ui::Font f, float boxW, const Card* before = nullptr) {
     RichCtx x; x.c = c; x.before = before; x.autoKeywords = true;
+    if (before && modui::minty(modui::M_PREVIEW)) {
+        const std::string was = cardTemplate(before), now = cardTemplate(c);
+        if (was != now && was.size() < 400 && now.size() < 400) return layoutRich(upgradeDiff(was.c_str(), now.c_str()).c_str(), f, boxW, x);
+    }
     return layoutRich(cardTemplate(c), f, boxW, x);
 }
 // The card's keywords in the order its text names them, once each (AbstractCard.keywords -> GameDictionary).
 std::vector<const spr::KeywordTip*> cardKeywords(const Card* c) {
     std::vector<const spr::KeywordTip*> out;
     if (c->isLocked || c->unseen) { if (auto* k = keywordOf(c->isLocked ? "locked" : "unknown")) out.push_back(k); return out; }   // lockedTips, unseenTips
+    if (modui::minty(modui::M_KEYWORDS)) return out;
     const char* p = cardTemplate(c);
     while (*p) {
         while (*p == ' ') p++;
@@ -714,7 +769,9 @@ void drawRuns(const std::vector<TextLine>& lines, ui::Font f, float x, float y, 
             u32 col = (r.col & 0x00FFFFFF) | ((u32)(((r.col >> 24) & 0xFF) * alpha) << 24);
             if (shadow) drawText(f, r.s.c_str(), px + 1, py + 1, z, C(0, 0, 0, (u8)(64 * alpha)), 0, false);   // cardDescFont / tipBodyFont shadowColor 0.25
             drawText(f, r.s.c_str(), px, py, z + 0.0005f, col, 0, false);
-            px += runWidth(f, r) + r.pad;
+            const float rw = runWidth(f, r);
+            if (r.struck) C2D_DrawRectSolid(px - 1, py + std::floor(inkMid(f, 'n') + 0.5f), z + 0.0007f, rw + (r.pad > 0 ? r.pad : 0) + 1, 1, col);
+            px += rw + r.pad;
         }
     }
 }
@@ -963,9 +1020,10 @@ int powerIcon(const std::string& id) {
     if (id.rfind("TheBomb", 0) == 0 && id != "TheBomb") return powerIcon("TheBomb");   // TheBombPower: "TheBomb" + bombIdOffset
     static_assert(sizeof kRed / sizeof *kRed == sizeof spr::kRedPowerIcon / sizeof *spr::kRedPowerIcon, "power icon list");
     for (int i = 0; i < (int)(sizeof kRed / sizeof *kRed); i++) if (id == kRed[i]) return spr::kPowExtra + i;
-    return -1;
+    return modui::power(id);
 }
 int powerIconBig(int small) {
+    if (small >= modui::kIcon) return small + 1;
     if (small >= spr::kPowExtra) return small - spr::kPowExtra + spr::kMainPowers + spr::kBigExtra;
     return small < 0 ? -1 : small - spr::power_strength + spr::kBigExtra;
 }
@@ -977,7 +1035,7 @@ int powerIconBig(int small) {
 #define STS3DS_STR2(x) #x
 #define STS3DS_STR(x) STS3DS_STR2(x)
 namespace dev {
-inline int ftue = 0, clean = 0;   // clean=1: no timing text (footage)
+inline int ftue = 0, clean = 0, upd = 0;   // clean=1: no timing text (footage)
 #ifndef STS3DS_ACTDEMO
 #define STS3DS_ACTDEMO 1
 #define STS3DS_ACTDEMO_NONE 1
@@ -1025,7 +1083,7 @@ void load() {
             char* e = std::strchr(l, '='); if (!e) continue;
             *e++ = 0; e[std::strcspn(e, "\r\n")] = 0; const std::string k = l; const int v = std::atoi(e);
             if (k == "act") act = v; else if (k == "lang") language = e; else if (k == "keys") keys = v; else if (k == "emerald") emerald = v; else if (k == "enddemo") enddemo = v; else if (k == "cls") cls = v;
-            else if (k == "ftue") ftue = v; else if (k == "dry") pace::force = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "ink") ink = v; else if (k == "soak") soak = v; else if (k == "toast") toast = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
+            else if (k == "ftue") ftue = v; else if (k == "dry") pace::force = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "ink") ink = v; else if (k == "soak") soak = v; else if (k == "toast") toast = v; else if (k == "upd") upd = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
         }
         std::fclose(f);
     }
@@ -1113,6 +1171,8 @@ inline float pow2OutInverse(float a) { return a < 1e-6f ? 0 : 1 - std::sqrt(std:
 inline float swingIn(float a) { const float k = 2; return a * a * ((k + 1) * a - k); }   // Interpolation.swingIn
 inline float swingOut(float a) { const float k = 2; a -= 1; return a * a * ((k + 1) * a + k) + 1; }
 inline float lerp(float x, float y, float f) { return x + (y - x) * f; }
+// MathUtils.lerp towards where something is going, a bit each frame (Interpolation.apply is lerp): there at once with Super Fast Mode
+inline float follow(float x, float y, float f) { return modui::g_fast.instant ? y : lerp(x, y, f); }
 }
 constexpr float kGame = 400.0f / 1920.0f;      // the game's 1920-wide pixels -> top-screen pixels
 
@@ -1196,6 +1256,7 @@ const char* powerName(const std::string& id) {
     static const struct { const char* id; const char* name; } k[] = {{"Anger", "Enrage"}, {"IntangiblePlayer", "Intangible"}};
     for (auto& e : k) if (id == e.id) return e.name;
     for (auto& e : spr::kPowerText) if (id == e.id) return e.name;   // powers.json NAME (Flex: Strength Down)
+    if (const char* n = modui::powerName(id)) return n;
     return id.c_str();
 }
 char g_playerName[24] = "Player";   // TopPanel shows the profile name
@@ -1240,11 +1301,12 @@ void tickSums(float dt) {
 
 const spr::PotionText* potionText(const PotionDef* p) {
     if (p) for (const auto& t : spr::kPotionText) if (!std::strcmp(t.id, p->id)) return &t;
-    return nullptr;
+    return p ? modui::potion(p) : nullptr;
 }
 // The potion's description at potency n (initializeData; Sacred Bark's 2 switches some to their plural text)
 std::string potionDescription(const spr::PotionText* pt, int n) {
     if (!pt) return {};
+    if (auto* q = modui::potOf(pt)) return sts::modding::potionWords(q->def, nullptr);
     const char* t = n != 1 && pt->descAlt ? pt->descAlt : pt->desc;
     char b[256]; std::snprintf(b, sizeof b, t, n, n); return b;
 }
@@ -1265,8 +1327,10 @@ void rainbowOver(const spr::PotionText* pt, bool large, float x, float y, float 
 // A potion h px tall for a close look, from its own 100 px picture
 void potionLarge(const spr::PotionText* pt, float cx, float cy, float h, float z, float alpha) {
     if (!pt) return;
-    C2D_SpriteSheet sh = potionSheet((int)(pt - spr::kPotionText));
-    C2D_Image im = sh ? C2D_SpriteSheetGetImage(sh, 0) : img(g_sheet, pt->sprL); const float k = h / im.subtex->height;
+    const modui::Pot* own = modui::potOf(pt); int like = (int)(pt - spr::kPotionText); C2D_SpriteSheet sh = nullptr;
+    if (own) { like = -1; sh = modui::icons[own->icon].sh; if (!sh) for (auto& o : spr::kPotionText) if (!std::strcmp(o.id, own->like)) like = (int)(&o - spr::kPotionText); }
+    if (!sh && like >= 0) sh = potionSheet(like);
+    C2D_Image im = sh ? C2D_SpriteSheetGetImage(sh, own && like < 0 ? 2 : 0) : img(g_sheet, pt->sprL); const float k = h / im.subtex->height;
     const float x = std::floor(cx - h / 2 + 0.5f), y = cy - h / 2;
     C2D_ImageTint t; C2D_AlphaImageTint(&t, alpha);
     C2D_DrawImageAt(im, x, y, z, &t, k, k);
@@ -1403,7 +1467,7 @@ struct Screen {
         if (!ban.kind) return;
         const float dt = 1.0f / 60, dur = ban.kind == 1 ? 4 : 2, d = dur - ban.frame * dt, H = 150 * kBan;
         if (ban.kind == 1) {
-            if (d > 3) ban.h = ease::lerp(ban.h, H, dt * 3); else if (d < 0.5f) ban.h = ease::lerp(ban.h, 0, dt * 3);
+            if (d > 3) ban.h = ease::follow(ban.h, H, dt * 3); else if (d < 0.5f) ban.h = ease::follow(ban.h, 0, dt * 3);
             if (d < 3 && ban.t1 != 0) { ban.t1 = std::max(0.0f, ban.t1 - dt); ban.x1 = ease::lerp(ban.x1, -100, ease::pow2In(1 - ban.t1)); }
             else if (d < 3 && ban.t2 != 0) {
                 if (!ban.turnSound) {   // "Player Turn" starts in: TURN_EFFECT and showIntent
@@ -1412,7 +1476,7 @@ struct Screen {
                 }
                 ban.t2 = std::max(0.0f, ban.t2 - dt); ban.x2 = ease::lerp(ban.x2, 200, ease::pow2In(1 - ban.t2));
             }
-            ban.a = ease::lerp(ban.a, d > 1 ? 1 : 0, dt * 5);
+            ban.a = ease::follow(ban.a, d > 1 ? 1 : 0, dt * 5);
             // updateSwords: the boss's swords hit at 0.1 s left of their 0.5 s: a MED / SHORT shake and 30
             // UpgradeShineParticleEffects round the screen's centre (150 either side, 10 below to 50 above), half of
             // them on the top-level queue (over the banner)
@@ -1422,7 +1486,7 @@ struct Screen {
                 for (int i = 0; i < 30; i++) mvfx.push_back(shineSpark(960 + frand(-150, 150), (240 - 120) / kGame + frand(-10, 50), std::rand() & 1));
             }
         } else {
-            if (d > 1.5f) ban.h = ease::lerp(ban.h, H, dt * 3); else if (d < 0.5f) ban.h = ease::lerp(ban.h, 0, dt * 3);
+            if (d > 1.5f) ban.h = ease::follow(ban.h, H, dt * 3); else if (d < 0.5f) ban.h = ease::follow(ban.h, 0, dt * 3);
             if (d > 1.5f) { float x = (d - 1.5f) * 2; ban.scale = ease::lerp(1, 3, ease::exp10In(x)); ban.a = ease::lerp(1, 0, ease::exp10In(x)); }
             else if (d < 0.5f) { ban.scale = ease::lerp(0.9f, 1, ease::pow3In(d * 2)); ban.a = ease::pow3In(d * 2); }
         }
@@ -1461,6 +1525,7 @@ struct Screen {
             drawTextScaled(F_BANNER, tr("Player Turn"), ban.x2, my, 0.884f, gold, 1);
             drawTextScaled(F_BOLD, sub, ban.x2, sy, 0.884f, grey, 1);
         } else if (ban.kind == 2) {
+            mintyCalendar(a);
             drawTextScaled(F_BANNER, tr("Player Turn"), 200, my, 0.884f, gold, ban.scale);
             drawTextScaled(F_BOLD, sub, 200, sy, 0.884f, grey, ban.scale);
         } else drawTextScaled(F_BANNER, tr("Enemy Turn"), 200, 120, 0.884f, gold, ban.scale);
@@ -1578,6 +1643,7 @@ struct Screen {
         float tintT = 0, tintC[3] = {1, 1, 1};   // DamageAction's FIRE / POISON tint, easing back to white
         const gfx::SpineAsset* asset = nullptr;
         std::shared_ptr<spine::Skeleton> sk;
+        std::shared_ptr<ragdoll::Doll> doll; float dollX = 0, dollY = 0;     // thrown by the hit that killed it (ragdoll.inl)
         std::shared_ptr<spine::AnimationStateData> sd;
         std::shared_ptr<spine::AnimationState> st;   // track 0, driven like the game's (see Combat::animate)
         // the Watcher's eye (watcher/eye_anim), its own skeleton set on the body's eye_anchor bone
@@ -2347,7 +2413,25 @@ struct Screen {
         for (auto& it : rw) for (Card* k : it.cards) eggPreview(k, d->id);   // the eggs' onEquip: the cards on the reward screen
         relicTip();
         relicPickup(d);
+        if (sts::modding::hearsRun()) { sts::modding::onRelicGet(c.get(), d); if (c) tookFromFight(); }
     }
+    // A mod that listens to the run (BaseMod's events): told with the fight's state, or between two with the run's in the stand-in
+    void tookFromFight() {
+        run.hp = c->player.currentHealth; run.maxHp = c->player.maxHealth; run.gold = c->player.gold;
+        for (size_t i = 0; i < run.relics.size() && i < c->relics.size() && i < c->relicCounter.size(); i++) if (c->relics[i] == run.relics[i].def) run.relics[i].counter = c->relicCounter[i];
+    }
+    void tellMods(sts::modding::RunEvent e, bool fight = false) {
+        if (!sts::modding::hearsRun()) return;
+        if (fight && c) { sts::modding::onRun(c.get(), e); tookFromFight(); return; }
+        Combat& d = sts::modding::desk(); d.cls = run.cls; d.floorNum = floorNum(); d.actNum = actNum(); d.ascension = run.asc;
+        d.player.currentHealth = run.hp; d.player.maxHealth = run.maxHp; d.player.gold = run.gold; d.relics.clear(); d.relicCounter.clear();
+        for (auto& r : run.relics) { d.relics.push_back(r.def); d.relicCounter.push_back(r.counter); }
+        std::vector<std::pair<const CardDef*, int>> deck; for (auto& k : run.deck) deck.push_back({k.def, k.upgraded});
+        sts::modding::deskDeck(deck); sts::modding::onRun(nullptr, e);
+        run.hp = d.player.currentHealth; run.maxHp = d.player.maxHealth; run.gold = d.player.gold;
+        for (size_t i = 0; i < run.relics.size(); i++) run.relics[i].counter = d.relicCounter[i];
+    }
+    void potionGot(const PotionDef* p) { if (p && sts::modding::hearsRun()) { sts::modding::onPotionGet(c.get(), p); if (c) tookFromFight(); } }
     // The relics whose onEquip opens the grid select on the deck (or transforms it outright)
     std::vector<int> purgeableDeck(int type = -1) const {         // getPurgeableCards: no bottled card, no unremovable curse
         std::vector<int> v;
@@ -2370,8 +2454,7 @@ struct Screen {
     }
     // Parasite.onRemoveFromMasterDeck: decreaseMaxHealth(3), BLOOD_SWISH
     void parasiteGone() {
-        run.maxHp = std::max(1, run.maxHp - 3); run.hp = std::min(run.hp, run.maxHp);
-        if (c) { c->player.maxHealth = std::max(1, c->player.maxHealth - 3); c->player.currentHealth = std::min(c->player.currentHealth, c->player.maxHealth); }
+        loseMaxHealth(3);
         sfx::play("BLOOD_SWISH");
     }
     void healSfx(bool player = true) { if (player) heartHeal = 1.5f;   // and TopPanel.panelHealEffect
@@ -2438,8 +2521,8 @@ struct Screen {
                     if (up[0] < (int)run.deck.size()) run.deck[up[0]].upgraded++;
                     ghosts.push_back(makeSoul(cd, 200, 120, 96 * 0.75f, 0, 3)); upgradeShine(200, 120);
                 }
-                if (!fullBelly()) { run.maxHp += 5; run.hp = std::min(run.maxHp, run.hp + 5);
-                    c->player.maxHealth += 5; c->player.heal(*c, 5); healSfx(); }
+                if (!fullBelly()) { const int g = modMaxHp(5); raiseMaxHp(run.maxHp, run.hp, g);
+                    c->player.maxHealth = std::max(1, c->player.maxHealth + g); if (g > 0) { c->player.heal(*c, g); healSfx(); } else c->player.currentHealth = std::min(c->player.currentHealth, c->player.maxHealth); }
             }
             if (!std::strcmp(id, "Calling Bell")) {                 // its curse, shown as it goes in
                 obtainCardShown(findCardDef("CurseOfTheBell"));
@@ -2569,9 +2652,9 @@ struct Screen {
             if (OwnedRelic* p = ownedRelic("Darkstone Periapt")) {
                 p->flash = 2;
                 for (int i = 0; i < (modOn(MOD_HOARDER) ? 3 : 1) && !fullBelly(); i++) {   // increaseMaxHp(6, true); Hoarder's two copies too
-                    run.maxHp += 6; run.hp = std::min(run.maxHp, run.hp + 6);
-                    if (i == 0) healSfx();
-                    if (c) { c->player.maxHealth += 6; c->player.heal(*c, 6); }
+                    const int g = modMaxHp(6); raiseMaxHp(run.maxHp, run.hp, g);
+                    if (i == 0 && g > 0) healSfx();
+                    if (c) { c->player.maxHealth = std::max(1, c->player.maxHealth + g); if (g > 0) c->player.heal(*c, g); else c->player.currentHealth = std::min(c->player.currentHealth, c->player.maxHealth); }
                 }
             }
         return true;
@@ -3084,7 +3167,7 @@ struct Screen {
                 bool said = std::find(saidPower.begin(), saidPower.end(), e.who) != saidPower.end();
                 if (e.who->id == "Cultist" && said) { speak(e.who, dialogLine("Cultist", 2), 2.5f); a.deathT += 1.5f; }
                 if (e.who->id == "Looter" && frand(0, 1) < 0.3f) { speak(e.who, dialogLine("Looter", 1), 2.0f); if (!fast) a.deathT += 1.5f; }
-                at(0); break; }   // dying holds no action: the battle's end waits for the fade instead (deathsDone)
+                dollMake(e.who); at(0); break; }   // dying holds no action: the battle's end waits for the fade instead (deathsDone)
             case CombatEvent::RelicFlash: case CombatEvent::RelicAbove: relicEvent(e); break;
             case CombatEvent::Talk: {                 // TalkAction: the bubble, then the action's duration
                 int line = (int8_t)(e.value & 0xFF); float dur = ((e.value >> 8) & 0xFFF) / 100.0f, bub = (e.value >> 20) / 100.0f;
@@ -3129,6 +3212,7 @@ struct Screen {
             case CombatEvent::OrbFlare: orbFlare(e.value); at(0); break;
             case CombatEvent::OrbSlots: if (e.flags & 1) sfx::playVar("ORB_SLOT_GAIN", 0.1f); at(0); break;
             case CombatEvent::OrbEvoke: at(0); break;  // the orb leaves its slot; the rest slide along (tickOrbs)
+            case CombatEvent::Downed: dollMake(e.who); at(0); break;
             case CombatEvent::DeckUpgrade:                            // Lesson Learned: UpgradeShineEffect, ShowCardBrieflyEffect
                 if (const CardDef* d = findCardDef(e.text.c_str())) {
                     ghosts.push_back(makeSoul(c->makeCard(d, 1), 200, 120, 96 * 0.75f, 0, 3)); upgradeShine(200, 120);
@@ -3199,6 +3283,7 @@ struct Screen {
         for (const char* k : c->achieved) ach::unlock(k);
         c->achieved.clear();
         if (wait > 0) { wait--; return; }
+        if (dollWait()) return;
         for (int guard = 0; guard < 500; guard++) {
             idle = !c->advance();
             if (!c->events.empty()) { wait = drainEvents(); return; }
@@ -3498,7 +3583,7 @@ struct Screen {
     // hide: CancelButton.hide(), sliding back out to HIDE_X (SHOW_X - 400) at the same lerp, while its screen closes
     void returnButton(float z, const char* label = tr("Return"), float dy = 0, bool hide = false) {   // dy: lower still (the pause menu)
         const float tx = hide ? -400 * kRetK : 0;
-        retX = std::fabs(retX - tx) < 0.5f ? tx : ease::lerp(retX, tx, 9.0f / 60);
+        retX = std::fabs(retX - tx) < 0.5f ? tx : ease::follow(retX, tx, 9.0f / 60);
         retGlow += 3.0f / 60;
         float x = kRetX + retX, ga = std::fabs(std::cos(retGlow)) / 2 + 0.3f;
         const float y = kRetY + dy + 21 * kRetK;         // the packed layers start 21 px down the canvas
@@ -3536,7 +3621,7 @@ struct Screen {
     static bool onConfirm(int px, int py) { return std::fabs(px - (320 - 150 * kRetK)) < 150 * kRetK && std::fabs(py - (240 - 188 * kRetK + kRetDrop)) < 50 * kRetK; }
     void confirmButton(float z, const char* label = nullptr, bool hide = false) {
         const float tx = hide ? 400 * kRetK : 0;
-        confX = std::fabs(confX - tx) < 0.5f ? tx : ease::lerp(confX, tx, 9.0f / 60);
+        confX = std::fabs(confX - tx) < 0.5f ? tx : ease::follow(confX, tx, 9.0f / 60);
         confGlow += 3.0f / 60;
         float x = kConfX0 + 234 * kRetK + confX, y = kConfY0 + 21 * kRetK, ga = std::fabs(std::cos(confGlow)) / 2 + 0.3f;
         draw(g_sheet, spr::ui_confirm_shadow, x, y, z);
@@ -4005,6 +4090,8 @@ struct Screen {
         }
         char b[24];
         std::snprintf(b, sizeof b, "%d/%d", cr->currentHealth, cr->maxHealth);
+        if (modui::minty(modui::M_HALF) && (cr->id == "SlimeBoss" || cr->id == "AcidSlime_L" || cr->id == "SpikeSlime_L" || cr->id == "Champ" || cr->id == "TimeEater"))
+            std::snprintf(b, sizeof b, "%d/%d (%d)", cr->currentHealth, cr->maxHealth, cr->maxHealth / 2);
         setOutlineColor(C(115, 26, 31));   // healthInfoFont borderColor (0.45, 0.1, 0.12)
         if (tight) drawText(F_TINY, b, bx + bw / 2, by + 10, 0.64f, withA(C(255, 255, 255)), 1);   // hbTextColor: white   // narrow bar: number under it
         else drawTextInkCentred(F_SMALL, b, bx + bw / 2, by + img(g_sheet, spr::hb_shadow_l).subtex->height / 2.0f, 0.64f, withA(C(255, 255, 255)));
@@ -4470,6 +4557,7 @@ struct Screen {
             if (a.tintT > 0) { tint.r = ease::lerp(1, a.tintC[0], a.tintT); tint.g = ease::lerp(1, a.tintC[1], a.tintT); tint.b = ease::lerp(1, a.tintC[2], a.tintT); }
             if (a.shake > 0) { tint.flash = 0.45f; tint.fr = 1.0f; tint.fg = 0.16f; tint.fb = 0.16f; }
             if (gone(cr) && !esc) tint.a = a.deathA;
+            tint.a *= mintyFade(cr);
             if (esc && a.escT >= 0) { tint.flipX = -1; ox = 400 * kGame * std::min(a.escT, 3.0f); }   // flipHorizontal, drawX += 400 / s
             const bool turned = cr == &c->player && c->playerFlip;    // Surrounded: turned to the monster on the left
             if (turned) tint.flipX = -1;
@@ -4477,20 +4565,21 @@ struct Screen {
                 tint.flipX = -1; ox = -400 * kGame * std::min(playerEscapeT, 2.5f);
                 if (c->smoked && !c->player.isEscaping) return;       // gone off the left edge
             }
-            float floor = creatureFloor(cr);
+            float floor = creatureFloor(cr); const float barX = ox, cx0 = cx;
             if (cr->id == "Hexaghost") drawGhost(cr, cx + ox, floor, tint.a);
-            else if (cr->id == "BronzeOrb") drawOrb(cr, cx + ox, floor, tint.a, 0.5f);
+            else if (cr->id == "BronzeOrb") { if (a.doll) dollOrb(*a.doll, tint.a, 0.5f); else drawOrb(cr, cx + ox, floor, tint.a, 0.5f); }
             else if (a.sk) {                                  // feet (the skeleton origin) on the spot
-                { PROF("pose"); const bool still = pace::dry && !a.sk->drawList().empty() && a.st->pass();   // not drawn: the pose can wait
-                if (!still) a.st->apply(*a.sk);
+                { PROF("pose"); const bool still = pace::dry && !a.sk->drawList().empty() && (a.doll || a.st->pass());   // not drawn: the pose can wait
+                if (a.doll) { if (!still) a.doll->pose(*a.sk, a.dollX, a.dollY); cx = a.dollX * kFieldScale; floor = 180 - a.dollY * kFieldScale; ox = 0; tint.flipX = a.doll->flip; }
+                else if (!still) a.st->apply(*a.sk);
                 if (a.st->fired && !viewPile && !settingsUp() && rwMode == RW_NONE &&       // SlimeAnimListener (not with a screen up)
                     (cr->id == "AcidSlime_L" || cr->id == "AcidSlime_M" || cr->id == "AcidSlime_S" || cr->id == "SpikeSlime_S")) for (int n = a.st->fired; n--;) {
                     static const char* const kBlink[4] = {"SLIME_BLINK_1", "SLIME_BLINK_2", "SLIME_BLINK_3", "SLIME_BLINK_4"}; sfx::play(kBlink[std::rand() % 4]); FIGHTLOG("blink"); }
-                if (!still) a.sk->finish(); }
+                if (!still && !a.doll) a.sk->finish(); }
                 // follow the pose (Lagavulin stands up, attacks reach out), smoothed so idles don't jitter the UI
                 float x0, y0, x1, y1; a.sk->bounds(x0, y0, x1, y1);
                 const float ks = kSpineScale * a.k;
-                if (!a.fixedHb) {
+                if (!a.fixedHb && !a.doll) {
                     // the first drawn pose sets it outright: the setup pose at time 0 can be far from the idle
                     // (Deca's), and easing from it slid the intent up, trailing its particles down the body
                     const float k = a.hbLive ? 0.12f : 1.0f; a.hbLive = true;
@@ -4501,12 +4590,14 @@ struct Screen {
                 if (ao) drawWings(a, cx + ox, floor, ks, true);
                 { PROF("spine"); gfx::spineDraw(*a.sk, *a.asset, cx + ox, floor, ks, tint); }
                 if (ao) drawWings(a, cx + ox, floor, ks, false);
+                mintyByrd(cr, a, cx + ox, floor, ks);
                 if (a.eyeSk && a.eyeBone >= 0 && a.eyeBone < (int)a.sk->bones.size()) {   // the eye at the body's eye_anchor
                     a.eyeSt->apply(*a.eyeSk); a.eyeSk->finish();
                     const spine::Bone& eb = a.sk->bones[a.eyeBone];
                     gfx::spineDraw(*a.eyeSk, *a.eyeAsset, cx + ox + eb.worldX * ks * tint.flipX, floor - eb.worldY * ks, ks, tint);
                 }
             }
+            cx = cx0; ox = barX;
             const bool dead = cr->isDying && !cr->isPlayer;          // its bar and powers stay, fading, until it is gone
             if (gone(cr) && !dead) {                                 // escaping: the bar and powers fade (12/s) as it runs
                 if (!esc || (a.escA -= a.escA * 12 / 60) < 0.01f) { a.escA = 0; return; }
@@ -4525,6 +4616,7 @@ struct Screen {
             a.lastBlock = cr->currentBlock;
             PROF("bars");
             healthBar(cr, bx, by, bw, tight);
+            if (!dead) mintyThief(cr, cx + ox, floor, a.right);
             int idx = cr == &c->player ? 0 : c->monsterIndex(static_cast<const Monster*>(cr));
             {   // power icons, amount at the icon's lower right in 04b03 (AbstractPower.renderAmount)
                 float px = bx - 6, py = by + (tight ? 19 : 12) + (tight && (idx & 1) && barLift(cr) == 0 ? 11 : 0) - popY;
@@ -4563,11 +4655,12 @@ struct Screen {
                             const bool quiet = std::any_of(std::begin(kQuiet), std::end(kQuiet), [&](const char* q) { return pw->id == q; });   // these set amount themselves
                             am->second.first = pw->amount; if (!quiet) fs = 8;
                         }
-                        else if (fs != 1 && (fs = ease::lerp(fs, 1, 10.0f / 60)) - 1 < 0.05f) fs = 1;
+                        else if (fs != 1 && (fs = ease::follow(fs, 1, 10.0f / 60)) - 1 < 0.05f) fs = 1;
                         if (fs > 1.3f) {                          // right-top aligned as it shrinks (from the large face: the 6 px one would be blocks)
                             const float k = fs * textWidth(F_TINY, "0") / textWidth(F_BIG, "0"), w = textWidth(F_BIG, b) * k;
                             drawTextInkCentred(F_BIG, b, px + 15 - w / 2, py + 7 + 3.5f * fs, 0.691f, col, k);
-                        } else drawText(F_TINY, b, px + 15, py + 6, 0.69f, col, 2);
+                        } else if (modui::minty(modui::M_BIGPOW)) drawTextInkCentred(F_SMALL, b, px + 15 - textWidth(F_SMALL, b) / 2, py + 10, 0.69f, col);
+                        else drawText(F_TINY, b, px + 15, py + 6, 0.69f, col, 2);
                         setOutlineColor(0);
                     }
                     px += 15;
@@ -4620,6 +4713,7 @@ struct Screen {
                 if (showIntent && atk && a.intentA > 0) {   // renderDamageRange: left-top at (cX - 30, cY + bob - 12), intentColor
                     if (m->intentMulti >= 0) std::snprintf(b, sizeof b, "%dx%d", m->intentDmg, m->intentMulti);   // isMultiDmg, one hit too
                     else std::snprintf(b, sizeof b, "%d", m->intentDmg);
+                    if (m->intentMulti >= 0 && modui::minty(modui::M_SUM)) std::snprintf(b, sizeof b, "%dx%d (%d)", m->intentDmg, m->intentMulti, m->intentDmg * m->intentMulti);
                     float bob = std::sin(blink * 4.0f / 60 + idx * 1.7f) * 5 * kGame;
                     soft(true);
                     drawText(F_BOLD, b, a.ix - 30 * kGame, a.iy + bob + 12 * kGame - 2, 0.667f, C(255, 255, 255, (u8)(255 * a.intentA)), 0);
@@ -4637,6 +4731,7 @@ struct Screen {
             if (!gone(&c->player) && playerEscapeT < 0) drawOrbs(false);   // AbstractPlayer.render: the orbs, then the body
             drawCreature(&c->player);
             for (auto& m : c->monsters) drawCreature(m.get());
+            mintyIncoming();
             sceneFront();
         }
         // AbstractDungeon.render: the room and its event, then the effects (effectList: speech, slashes, numbers), then the
@@ -4820,7 +4915,7 @@ struct Screen {
         if (viewPile == 4) {                              // DungeonMapScreen.open: showBlackScreen, 0.85 over the room
             mapUpdate();
             C2D_DrawRectSolid(-8, 0, 0.935f, 416, 240, C(0, 0, 0, (u8)(217 * a)));
-            drawMap(a); legend(a);
+            drawMap(a); legend(a); mintyMiniMap(a); mintyBossName(a);
             if (actTitleT > 0) {                          // LevelTransitionTextOverlayEffect (not higher): centred
                 float ta = actTitleT > 4 ? 1 - ease::pow5Out((actTitleT - 4) / 4) : std::min(1.0f, fade(actTitleT / 2.5f));
                 ta *= a;                                  // with the map (the tutorial's question holds it closed)
@@ -4856,6 +4951,7 @@ struct Screen {
             ribbon(title, 68, 0.95f, a);
             ui::drawWrapped(F_BODY, kLine[viewPile], 24, 88, 352, 0.95f, withAlpha(kCream, a), 1);
             showCards(sample(pileFor(viewPile), 5), 200, 124, 0.951f, 66, 372, a);
+            if (viewPile == 1) mintyPurge(a);
             if (viewPile == 1 && buttonsMode) {                    // port: the sort buttons' keys
                 float x = 200 - (textWidth(F_BODY, tr("Sort")) + textWidth(F_BODY, tr("Reverse")) + 2 * 17 + 14) / 2;
                 C2D_ImageTint kt; C2D_AlphaImageTint(&kt, a);
@@ -5064,8 +5160,15 @@ struct Screen {
                 const bool leg = legendHover >= 0 && legendRoom(legendHover) == n.room;
                 const u32 out = leg ? C(191, 191, 191) : v.highlighted ? C(230, 230, 230) : 0;
                 if (n.x == actMap.emeraldX && n.y == actMap.emeraldY) drawMapFlames(x, y, a, leg ? 0.68f : v.scale);   // renderEmeraldVfx
+                mintyNode(n, x, y, a);
                 mapRoom(n.room, x, y, a, leg ? 0.68f : v.scale, out, icon, v.taken || cur, v.angle);
             }
+    }
+    int bossArt() const {
+        static const int kBoss[] = {spr::map::map_boss_guardian, spr::map::map_boss_hexaghost, spr::map::map_boss_slime,
+                                    spr::map::map_boss_champ, spr::map::map_boss_automaton, spr::map::map_boss_collector,
+                                    spr::map::map_boss_awakened, spr::map::map_boss_timeeater, spr::map::map_boss_donu};
+        return kBoss[mapBoss];
     }
     void drawMap(float a, float ox = 0, float oy = 0) {
         PROF("map");
@@ -5091,9 +5194,6 @@ struct Screen {
         auto pos = [&](int x, int y, float& px, float& py) { mapNodePos(x, y, ox, sc, px, py); };
         const float bx = 200 + ox, by = kMapY0 + sc - bossUnits() * k;          // the boss's centre
         mapEdges(a, ox, sc, pos);
-        static const int kBoss[] = {spr::map::map_boss_guardian, spr::map::map_boss_hexaghost, spr::map::map_boss_slime,
-                                    spr::map::map_boss_champ, spr::map::map_boss_automaton, spr::map::map_boss_collector,
-                                    spr::map::map_boss_awakened, spr::map::map_boss_timeeater, spr::map::map_boss_donu};
         if (by > -80 && by < 320) {
             // bossNodeColor: AVAILABLE while hovered or at the boss, else lerping to NOT_TAKEN (a shade on the art here).
             // Port: while it can be picked it breathes like a pickable room, so the last row's way on is plain.
@@ -5102,7 +5202,7 @@ struct Screen {
             approach(bossShade, hov ? 1.0f : 0.0f, 8.0f / 60, 0.01f);
             float s = canPick ? 1 + (std::cos(mapPulseT) + 1) / 40 + 0.06f * bossShade : 1;
             C2D_ImageTint t; C2D_PlainImageTint(&t, C(0, 0, 0, (u8)(255 * a)), 0.25f * (1 - bossShade));
-            C2D_DrawImageAtRotated(mapBoss == kHeartIcon ? img(g_sheet, spr::end_boss_heart) : img(g_map, kBoss[mapBoss]), bx, by, 0.9456f, 0, &t, s, s);
+            C2D_DrawImageAtRotated(mapBoss == kHeartIcon ? img(g_sheet, spr::end_boss_heart) : img(g_map, bossArt()), bx, by, 0.9456f, 0, &t, s, s);
         }
         drawInk(a, ox, sc);                               // over the boss, under the rooms
         mapNodes(a, ox, sc, pos);
@@ -5414,7 +5514,8 @@ struct Screen {
 #if defined(STS3DS_DEVFILE)
         { static int f = 0; if (dev::view && ++f == 480) openView(dev::view); if (f == 480 && dev::ink) { f++; if (dev::ink == 2) viewScroll = viewVel = viewMax(); inkDemo(); } }
         { static int f = 0; if (dev::tray && ++f == 480) { openView(6); relicSel = -1; } if (f == 560) { f++; relicSel = std::min(dev::tray, trayN()) - 1; } }
-        { static int f = 0; if (dev::settings && ++f == 200) { closeView(); openSettings(); st.fromMenu = dev::settings == 2; } if (f == 330 && dev::settings > 2) pressOption(dev::settings == 3 ? OPT_ABANDON : OPT_EXIT); }
+        { static int f = 0; if (dev::settings < 0) buttonsMode = false;   // -1: as if touched
+          if (dev::settings && ++f == 200) { closeView(); openSettings(); st.fromMenu = dev::settings == 2; } if (f == 330 && dev::settings > 2) pressOption(dev::settings == 3 ? OPT_ABANDON : OPT_EXIT); }
 #endif
         const float dt = 1.0f / 60;
         if (actTitleT > 0) actTitleT -= dt;
@@ -5491,13 +5592,14 @@ struct Screen {
         run.bosses = initializeActBoss(run.act, run.monsterRng, unlocks::bossSeen);
         if (run.act == 3) initBeyondEventLists(run.events); else if (run.act == 2) initCityEventLists(run.events);   // The Ending has no events
         else if (run.act == 1) {                             // Exordium again: its relic pools and one-time events too
-            initExordiumEventLists(run.events, noteAvailable()); startRelicPools({});
+            initExordiumEventLists(run.events, noteAvailable()); startRelicPools({}); tellMods(sts::modding::RunEvent::Dungeon);
         }
         mapReset((uint32_t)run.seed + (uint32_t)run.act);   // currMapNode (0, -1), no room chosen, no path
         makeActMap();
         mapBoss = bossIcon(run.bosses[0]);
         curRoom = RoomType::None; roomUi.reset(); procLabel = nullptr; procShow = false;
         beginRoomless(RoomType::None);                       // the EmptyRoom behind the map (freshCombat: the healed player)
+        tellMods(sts::modding::RunEvent::StartAct, true);
         {   // TheCity's constructor: changeBGM(id), the track by miscRng (seed + floorNum, as the last room left it)
             StsRandom misc((int64_t)run.seed + floorNum());
             music::justFadeOutTempBGM();
@@ -5827,6 +5929,7 @@ struct Screen {
         const spr::PowerText* pt = nullptr;
         const bool bomb = p->id.rfind("TheBomb", 0) == 0;                  // "TheBomb" + bombIdOffset
         for (auto& e : spr::kPowerText) if (p->id == e.id || (bomb && !std::strcmp(e.id, "TheBomb"))) pt = &e;
+        if (std::string nm, ds, im; !pt && sts::modding::powerText(*p, nm, ds, im)) { t.header = nm; t.body = ds; t.icon = powerIcon(p->id); return true; }
         if (!pt) return false;
         const char* const* D = pt->desc;
         int a = p->amount; std::string n = std::to_string(a), on = onPlayer ? "" : monsterName(static_cast<const Monster*>(owner)->id);
@@ -5927,9 +6030,9 @@ struct Screen {
         for (int i = 0; i < (int)alive.size(); i++) {
             Monster* m = alive[i]; Anim& an = animOf(m);
             if (i == named) an.nameT += dt;
-            else { an.nameT = ease::lerp(an.nameT, 0, dt * 12); if (an.nameT < 0.01f) an.nameT = 0; }
+            else { an.nameT = ease::follow(an.nameT, 0, dt * 12); if (an.nameT < 0.01f) an.nameT = 0; }
             if (an.nameT != 0) an.nameA = std::min(1.0f, an.nameT * 2);
-            else if (an.nameA > 0) { an.nameA = ease::lerp(an.nameA, 0, dt * 3); if (an.nameA < 0.01f) an.nameA = 0; }
+            else if (an.nameA > 0) { an.nameA = ease::follow(an.nameA, 0, dt * 3); if (an.nameA < 0.01f) an.nameA = 0; }
             if (an.nameA <= 0 || m->isDying) continue;
             float t = std::min(1.0f, an.nameT);
             float open = ease::lerp(1.5f, 2.0f, ease::exp5Out(t));
@@ -6077,7 +6180,7 @@ struct Screen {
         const float keysW = run.active && (run.finalAct || run.endless) ? kIcon + 2 : 0;   // the key slots, left of the name (TopPanel: 46, the name moved to 88)
         float room = 400 - 2 * kMargin - keysW - stats - kGap - right - kGap;   // for name + title
         char name[24]; std::snprintf(name, sizeof name, "%s", g_playerName);
-        const char* title = spr::kPlayerText[1 + (int)run.cls];        // getTitle: AbstractPlayer TEXT[1 + class]
+        const char* title = mintyName(run.cls, spr::kPlayerText[1 + (int)run.cls], true);        // getTitle: AbstractPlayer TEXT[1 + class]
         bool showTitle = textWidth(F_BOLD, name) + 4 + textWidth(F_SMALL, title) <= room;
         while (!showTitle && name[0] && textWidth(F_BOLD, name) > room) name[std::strlen(name) - 1] = 0;
         if (run.endless) icon(spr::ui_endless, kMargin - 2);                // TopPanel.renderName: ENDLESS_ICON
@@ -7600,6 +7703,20 @@ struct Screen {
         }
         soft(false);
     }
+    void explodeAt(float sx, float sy) {   // ExplosionSmallEffect: a dark smoke puff and 12 smoking embers at the hitbox centre
+        sfx::play("ATTACK_FIRE", 1, 1 + frand(-0.2f, -0.1f));
+        for (int i = 0; i < 10; i++) {
+            Mvfx q{}; q.kind = 8; q.spr = (std::rand() & 1) ? spr::vfx_smoke_l : spr::vfx_smoke_s; q.t = q.dur = frand(0.8f, 1.2f);
+            q.sc2 = frand(0.6f, 1.2f); q.x = sx + frand(-30, 30) * kGame; q.y = sy + frand(-30, 30) * kGame; q.rot = frand(0, 360);
+            q.av = frand(-100, 100); q.vy = frand(0.5f, 1.5f) * kGame; q.r = q.g = q.b = frand(0.05f, 0.15f); mvfx.push_back(q);
+        }
+        for (int i = 0; i < 12; i++) {
+            Mvfx q{}; q.kind = 9; q.t = q.dur = frand(0.6f, 1.2f); q.x = sx + frand(-50, 50) * kGame; q.y = sy + frand(-50, 50) * kGame;
+            q.vx = frand(-60, 60) * kGame; q.vy = -frand(150, 300) * kGame; q.sc = frand(0.4f, 0.8f);
+            q.r = 1; q.g = frand(0.4f, 0.7f); q.b = 0.1f; mvfx.push_back(q);
+        }
+        Mvfx f{}; f.kind = 0; f.spr = spr::atk_fire; f.t = f.dur = 0.6f; f.x = sx; f.y = sy; mvfx.push_back(f);
+    }
     void startVfx(const Creature* src, Vfx v) {
         if (endingVfx(src, v, vfxExtra)) return;
         const Creature* p = &c->player;
@@ -7702,20 +7819,7 @@ struct Screen {
             break; }
         case Vfx::Entangle:            // EntangleEffect: a web flies from beside the Slaver onto the player, swelling 1 -> 5x
             m.kind = 7; m.t = m.dur = 1; m.x = sx - 70 * kGame; m.y = sy - 10 * kGame; m.x2 = px; m.y2 = py; mvfx.push_back(m); break;
-        case Vfx::ExplosionSmall: {    // ExplosionSmallEffect: a dark smoke puff and 12 smoking embers at the hitbox centre
-            sfx::play("ATTACK_FIRE", 1, 1 + frand(-0.2f, -0.1f));
-            for (int i = 0; i < 10; i++) {
-                Mvfx q{}; q.kind = 8; q.spr = (std::rand() & 1) ? spr::vfx_smoke_l : spr::vfx_smoke_s; q.t = q.dur = frand(0.8f, 1.2f);
-                q.sc2 = frand(0.6f, 1.2f); q.x = sx + frand(-30, 30) * kGame; q.y = sy + frand(-30, 30) * kGame; q.rot = frand(0, 360);
-                q.av = frand(-100, 100); q.vy = frand(0.5f, 1.5f) * kGame; q.r = q.g = q.b = frand(0.05f, 0.15f); mvfx.push_back(q);
-            }
-            for (int i = 0; i < 12; i++) {
-                Mvfx q{}; q.kind = 9; q.t = q.dur = frand(0.6f, 1.2f); q.x = sx + frand(-50, 50) * kGame; q.y = sy + frand(-50, 50) * kGame;
-                q.vx = frand(-60, 60) * kGame; q.vy = -frand(150, 300) * kGame; q.sc = frand(0.4f, 0.8f);
-                q.r = 1; q.g = frand(0.4f, 0.7f); q.b = 0.1f; mvfx.push_back(q);
-            }
-            Mvfx f{}; f.kind = 0; f.spr = spr::atk_fire; f.t = f.dur = 0.6f; f.x = sx; f.y = sy; mvfx.push_back(f);
-            break; }
+        case Vfx::ExplosionSmall: explodeAt(sx, sy); break;   // ExplosionSmallEffect
         case Vfx::Wait: break;
         case Vfx::WeightyImpactGreen:      // WeightyImpactEffect on the player, (0.1, 1, 0.1): falls from the top over 1 s
             m.kind = 13; m.t = m.dur = 1; m.x = px; m.y = py; m.rot = frand(-1, 1); m.r = 0.1f; m.g = 1; m.b = 0.1f; m.stall = 0; m.sc = 1; mvfx.push_back(m); break;
@@ -8677,7 +8781,7 @@ struct Screen {
     float deckAngle = 0, mapAngle = -5, settingsAngle = 0, rotateTimer = 0;
     void updateIconAngles() {
         const float dt = 1.0f / 60;
-        auto snap = [&](float& v, float to) { v = ease::lerp(v, to, dt * 12); if (std::fabs(v - to) < 0.003f) v = to; };
+        auto snap = [&](float& v, float to) { v = ease::follow(v, to, dt * 12); if (std::fabs(v - to) < 0.003f) v = to; };
         if (viewPile == 1) { rotateTimer += dt * 4; snap(deckAngle, std::sin(rotateTimer) * 15); }
         else snap(deckAngle, barFocus == 3 ? 15.0f : 0.0f);
         if (viewPile == 4) { rotateTimer += dt * 4; snap(mapAngle, std::sin(rotateTimer) * 15); }
@@ -8768,9 +8872,9 @@ struct Screen {
     // The popup's motion: popT 0->1 as it comes in (rising; sliding from the arrow's side when stepped), popOut 1->0
     // as the last one leaves; trayK the tray relics' sizes, eased as cardScaleLerpSnap does (7.5/s).
     int popShown = -1, popDir = 0; float popT = 1, popOut = 0; const RelicDef* popDef = nullptr; std::vector<float> trayK;
-    static C2D_Image relicImg(const RelicDef* d, bool outline = false) { return img(g_relics, (int)(d - kRelicDefs) + (outline ? kRelicDefCount : 0)); }
-    static C2D_Image relicImgL(const RelicDef* d) { return img(g_relicsL, (int)(d - kRelicDefs)); }
-    static const spr::RelicText* relicText(const RelicDef* d) { int i = (int)(d - kRelicDefs); return i >= 0 && i < kRelicDefCount ? &spr::kRelicText[i] : nullptr; }
+    static C2D_Image relicImg(const RelicDef* d, bool outline = false) { const int i = (int)(d - kRelicDefs), own = sts::modding::ownRelics(); return i >= own ? modui::relic(i - own, outline ? 2 : 1) : img(g_relics, i + (outline ? own : 0)); }
+    static C2D_Image relicImgL(const RelicDef* d) { const int m = (int)(d - kRelicDefs) - sts::modding::ownRelics(); return m >= 0 ? modui::relic(m, 0) : img(g_relicsL, (int)(d - kRelicDefs)); }
+    static const spr::RelicText* relicText(const RelicDef* d) { int i = (int)(d - kRelicDefs); const int own = sts::modding::ownRelics(); return i < 0 || i >= kRelicDefCount ? nullptr : i < own ? &spr::kRelicText[i] : &modui::relTexts[i - own]; }
     float rowStep() const { int n = (int)run.relics.size(); return n <= 1 ? kRowStep : std::min(kRowStep, (400 - 2 * kRowX) / (n - 1.0f)); }
     std::vector<int> flyingSlots;           // relics still flying to the bar (a room draws them): their slots wait empty
     // The counter to show: in a fight, the fight's live one (Velvet Choker, Pen Nib ...); Du-Vu Doll counts the deck's curses
@@ -9065,7 +9169,7 @@ struct Screen {
         for (size_t i = 0; i < relicFx.size();) {
             RelicFx& f = relicFx[i];
             f.t -= dt; if (f.t < 0) { relicFx.erase(relicFx.begin() + i); continue; }
-            f.offY = ease::lerp(f.offY, (run.cls == PlayerClass::Defect ? 140.0f : 60.0f) * 400 / 1920, dt * 5);   // over the orbs
+            f.offY = ease::follow(f.offY, (run.cls == PlayerClass::Defect ? 140.0f : 60.0f) * 400 / 1920, dt * 5);   // over the orbs
              f.y -= dt * 12 * 400 / 1920;
             float a = f.t > 1 ? 1 - ease::exp5In((f.t - 1) * 2) : 1;   // exp5In.apply(1, 0, ..)
             if (f.t < 0.75f) a = f.t / 0.75f;
@@ -9405,6 +9509,7 @@ struct Screen {
         }
         // hand: resting cards turned into the fan from the cache; upright ones (the focused / selected / aimed /
         // carried card, and the middle of an odd hand) drawn directly; depth follows draw order
+        mintyEye();
         int n = (int)c->hand.size();
         int order = 0;
         struct GlowItem { const Card* card; float cx, cy, w, a, z; bool sel; };
@@ -9422,13 +9527,14 @@ struct Screen {
                 float k = gi.w / 72;
                 const CardHooks* hk = findCardHooks(gi.card->def->id);
                 const bool gold = (hp->glowing && hk && hk->goldGlow && hk->goldGlow(*c, *gi.card));   // triggerOnGlowCheck
+                const MintyAff af = mintyAffects(gi.card); const bool purple = !gold && hp->glowing && (af.nib || af.book);
                 if (hp->glowing) {
-                    C2D_ImageTint t; C2D_PlainImageTint(&t, gold ? C(255, 215, 0, 150) : C(51, 230, 255, 64), 1);   // BLUE_BORDER_GLOW_COLOR
+                    C2D_ImageTint t; C2D_PlainImageTint(&t, gold ? C(255, 215, 0, 150) : purple ? C(170, 40, 255, 170) : C(51, 230, 255, 64), 1);   // BLUE_BORDER_GLOW_COLOR
                     C2D_DrawImageAtRotated(im, gi.cx, gi.cy, gi.z, gi.a, &t, 1.04f * k, 1.03f * k);
                 }
                 for (float d : hp->pulses) {
                     float sc = 1 + ease::lerp(0.03f, 0.11f, ease::pow2Out(1 - d));
-                    C2D_ImageTint t; C2D_PlainImageTint(&t, gold ? C(255, 215, 0, (u8)(255 * std::max(0.0f, d / 2))) : C(48, 200, 220, (u8)(255 * std::max(0.0f, d / 2))), 1);
+                    C2D_ImageTint t; C2D_PlainImageTint(&t, gold ? C(255, 215, 0, (u8)(255 * std::max(0.0f, d / 2))) : purple ? C(160, 32, 240, (u8)(255 * std::max(0.0f, d / 2))) : C(48, 200, 220, (u8)(255 * std::max(0.0f, d / 2))), 1);
                     // in front of the steady glow (still behind the card): its quad writes depth where it is clear, which
                     // rejected the pulses round it and left a dim band and holes at the corners
                     C2D_DrawImageAtRotated(im, gi.cx, gi.cy, gi.z + 0.001f, gi.a, &t, sc * k, sc * k);
@@ -9452,6 +9558,7 @@ struct Screen {
                 C2D_Image ci{&cacheTex, &cellSub[cell]};
                 C2D_DrawImageAtRotated(ci, cx, cy, z, a, nullptr, w / 72, w / 72);
             } else { CardGrow grow(72, kHoverW); drawCardFace(card, cx - w / 2, cy - h / 2, z, w, 1, !card->hasEnoughEnergy(*c)); }   // unaffordable: red cost
+            if (modui::minty(modui::M_ALWAYS)) mintyCard(card, cx, cy, w, a, z + 0.004f);
             if (hp) drawCardFlash(*hp, cx, cy, w, a, z + 0.009f);
             if (held) card->applyPowers(*c);
         };
@@ -9749,6 +9856,7 @@ struct Screen {
         for (int i = 0; i < (int)c->relics.size(); i++) relicOnVictory(*c, i);
         if (BlightState* z = blight(BL_MAZE)) z->counter = -1;  // AbstractPlayer.onVictory: the blights (TimeMaze.onVictory), then the powers
         for (size_t i = 0; i < c->player.powers.size(); i++) c->player.powers[i]->onVictory(*c);
+        tellMods(sts::modding::RunEvent::PostBattle, true);
         for (int i = 0; i < (int)c->relics.size() && i < (int)run.relics.size() && i < (int)c->relicCounter.size(); i++)
             run.relics[i].counter = c->relicCounter[i];          // the counters the fight moved (Pen Nib, Nunchaku ...) stay
         for (auto& e : c->events) relicEvent(e);
@@ -9912,6 +10020,7 @@ struct Screen {
         return !run.daily && (run.asc == 0 || (run.asc < 15 && run.asc < charstat::get("ASCENSION_LEVEL")));
     }
     void startRun(u64 seed) {
+        sts::modding::newRun();
         run = RunState{}; death = DeathView();   // the last run's death screen goes with it
         run.active = true; run.seed = seed; run.cls = nextClass; sortBy = 0; sortTouched = false; for (bool& o : sortAsc) o = false;
         const RunRules rules = nextRules; nextRules = RunRules{}; setRules(rules);
@@ -9951,6 +10060,7 @@ struct Screen {
         run.asc = nextAsc;
         if (modOn(MOD_ONE_HP)) run.hp = run.maxHp = 1;                    // setMaxHpOverride
         const std::vector<const char*> gone = startRelics();
+        tellMods(sts::modding::RunEvent::PreStartGame);
         initExordiumEventLists(run.events, noteAvailable());              // Exordium's lists
         startRelicPools(gone);
 #if defined(STS3DS_DEV) && defined(STS3DS_RELICDEMO) && (STS3DS_RELICDEMO == 8 || STS3DS_RELICDEMO == 9)
@@ -10083,6 +10193,7 @@ struct Screen {
             if (run.asc >= 14) { run.maxHp = std::max(1, run.maxHp - (run.cls == PlayerClass::Ironclad ? 5 : 4)); run.hp = std::min(run.hp, run.maxHp); }   // getAscensionMaxHPLoss
             if (run.asc >= 6) run.hp = (int)std::floor(run.maxHp * 0.9f + 0.5f);
         }
+        for (auto e : {sts::modding::RunEvent::Dungeon, sts::modding::RunEvent::StartGame, sts::modding::RunEvent::StartAct}) tellMods(e);
         for (auto*& p : potions) p = nullptr;
         potionMod = 0;
         // Exordium's constructor: the act's map (mapRng seed + 1), its fight order (monsterRng, new Random(seed):
@@ -10195,7 +10306,7 @@ struct Screen {
     }
     void tickBannerDyn() {
         const float dt = 1.0f / 60;
-        dyn.a = ease::lerp(dyn.a, dyn.show ? 1.0f : 0.0f, std::min(1.0f, dt * (dyn.show ? 9 : 18)));
+        dyn.a = ease::follow(dyn.a, dyn.show ? 1.0f : 0.0f, std::min(1.0f, dt * (dyn.show ? 9 : 18)));
         if (dyn.show && dyn.timer > 0) {
             dyn.timer = std::max(0.0f, dyn.timer - dt);
             float u = (0.5f - dyn.timer) * 2;
@@ -10444,7 +10555,7 @@ struct Screen {
             int slot = -1; for (int k = 0; k < potSlots(); k++) if (!potions[k]) { slot = k; break; }
             if (slot < 0) { potRed = 1; rwTip = spr::kTutRandomTipsLabel[0]; return; }   // no room: TopPanel.flashRed, the reward stays, getPotionTip
             if (!run.path.empty()) run.path.back().notes.push_back(std::string("p") + r.pot->id);
-            potions[slot] = r.pot; potFlash[slot] = 1; playPotionSound();   // obtainPotion: flash(), playPotionSound()
+            potions[slot] = r.pot; potFlash[slot] = 1; playPotionSound(); potionGot(r.pot);   // obtainPotion: flash(), playPotionSound()
             ftTip("POTION_TIP", spr::kTutPotionTipLabel[0], spr::kTutPotionTipText[0], FS_POTION, slot); break;
         }
         case RwItem::Cards:
@@ -10516,7 +10627,7 @@ struct Screen {
         if (rwAnim > 0) rwAnim = std::max(0.0f, rwAnim - dt);
         procWavy += dt * 3;
         float pt = procShow ? kProcShow : kProcHide;
-        procX = std::fabs(procX - pt) < 0.5f ? pt : ease::lerp(procX, pt, dt * 9);
+        procX = std::fabs(procX - pt) < 0.5f ? pt : ease::follow(procX, pt, dt * 9);
         for (int i = 0; i < (int)rw.size(); i++) {
             RwItem& r = rw[i];
             if (r.flash > 0) r.flash = std::max(0.0f, r.flash - dt);
@@ -10531,10 +10642,10 @@ struct Screen {
                 if (hv && !cc.hovered) cc.ts = cr.size() > 3 ? 0.86f : 1.0f; else if (!hv && cc.hovered) cc.ts = 0.75f;   // hover() / unhover(); port: up in a few frames, where hover() jumps
                 cc.hovered = hv;
                 float tx = crX(k, cc.s);
-                cc.x = std::fabs(cc.x - tx) < 0.2f ? tx : ease::lerp(cc.x, tx, dt * 6);        // cardLerpSnap
-                cc.s = std::fabs(cc.s - cc.ts) < 0.003f ? cc.ts : ease::lerp(cc.s, cc.ts, std::min(1.0f, dt * (hv ? 20 : 7.5f)));   // cardScaleLerpSnap
+                cc.x = std::fabs(cc.x - tx) < 0.2f ? tx : ease::follow(cc.x, tx, dt * 6);        // cardLerpSnap
+                cc.s = std::fabs(cc.s - cc.ts) < 0.003f ? cc.ts : ease::follow(cc.s, cc.ts, std::min(1.0f, dt * (hv ? 20 : 7.5f)));   // cardScaleLerpSnap
             }
-            skipA = std::fabs(skipA - 1) < 0.01f ? 1 : ease::lerp(skipA, 1, dt * 12);            // fadeLerpSnap
+            skipA = std::fabs(skipA - 1) < 0.01f ? 1 : ease::follow(skipA, 1, dt * 12);            // fadeLerpSnap
         }
     }
     // ---- input
@@ -10554,9 +10665,9 @@ struct Screen {
         if (!run.path.empty()) run.path.back().notes.push_back("bSinging Bowl");
         for (auto& k : cr) histSkip(k.c);
         if (!fullBelly()) {
-            run.maxHp += 2; run.hp = std::min(run.maxHp, run.hp + 2);
-            if (c) { c->player.maxHealth += 2; c->player.heal(*c, 2); }
-            healSfx();
+            const int g = modMaxHp(2); raiseMaxHp(run.maxHp, run.hp, g);
+            if (c) { c->player.maxHealth = std::max(1, c->player.maxHealth + g); if (g > 0) c->player.heal(*c, g); else c->player.currentHealth = std::min(c->player.currentHealth, c->player.maxHealth); }
+            if (g > 0) healSfx();
         }
         rw.erase(rw.begin() + crItem);
         reopenRewards();
@@ -11220,7 +11331,8 @@ struct Screen {
         tickStance(1.0f / 60);
         tickCardVfx();
         for (auto& p : anims) { Anim& a = p.second; updateMotion(p.first, a); if (a.shake > 0) a.shake--;
-            if (a.deathT > 0) { a.deathT -= 1.0f / 60; if (a.deathT < 1.8f) a.deathA += (0 - a.deathA) * (3.0f / 60); }
+            if (a.doll) dollTick(p.first, a);
+            else if (a.deathT > 0) { a.deathT -= 1.0f / 60; if (a.deathT < 1.8f) a.deathA += (0 - a.deathA) * (3.0f / 60); }
             if (a.escT >= 0 && a.escT < 3) a.escT += 1.0f / 60;
             if (a.st) a.st->update(1.0f / 60.0f);
             if (a.eyeSt) a.eyeSt->update(1.0f / 60.0f); }
@@ -11242,7 +11354,7 @@ struct Screen {
         updateScene(); tickEnding();
         updatePileGlow();
         if (roomUi) roomUi->tick();
-        if (run.active && !c->player.isDead && !clockStopped()) run.playtime += 1.0f / 60;   // AbstractDungeon.update, until stopClock
+        if (run.active && !c->player.isDead && !clockStopped()) run.playtime += 1.0f / 60 / (1 + pace::extra);   // AbstractDungeon.update, until stopClock
         victoryRelics();
         potionReward();
         serveRelicRewards();
@@ -11289,7 +11401,7 @@ struct Screen {
         if (viewPile == 5 && gsel.confirmUp) { confT += 1.0f / 60; arrowT += 2.0f / 60; }
         if (viewPile == 5 && gsel.autoClose > 0 && --gsel.autoClose == 0) { gsel.confirmUp = true; gridConfirm(); }
         growTo(viewGrow, buttonsMode ? viewSel : -1);
-        for (float& r : viewRise) r = r < 0.32f ? 0 : ease::lerp(r, 0, 6.0f / 60);   // cardLerpSnap: 6/s, snapping at 1 px
+        for (float& r : viewRise) r = r < 0.32f ? 0 : ease::follow(r, 0, 6.0f / 60);   // cardLerpSnap: 6/s, snapping at 1 px
         if (viewPile == 6) {
             if (relicSel != popShown) {
                 if (relicSel >= 0) { popDir = popShown >= 0 ? (relicSel > popShown ? 1 : -1) : 0; popT = 0; popDef = relicSel < (int)run.relics.size() ? run.relics[relicSel].def : nullptr; }
@@ -11300,7 +11412,7 @@ struct Screen {
             popOut = std::max(0.0f, popOut - 1.0f / 60 / 0.18f);
             for (size_t i = 0; i < trayK.size(); i++) {
                 float tk = (int)i == relicSel ? 0.92f : 0.75f;
-                trayK[i] = std::fabs(trayK[i] - tk) < 0.003f ? tk : ease::lerp(trayK[i], tk, 7.5f / 60);
+                trayK[i] = std::fabs(trayK[i] - tk) < 0.003f ? tk : ease::follow(trayK[i], tk, 7.5f / 60);
             }
         }
         mapTravelTick();
@@ -11353,7 +11465,7 @@ struct Screen {
         aimDemo();
 #endif
         updateAim();
-        moveHand();
+        moveHand(); mintyTick();
         if (msgLife > 0) msgLife--;
         playedT++;
         if (playedHeld && playedT > 30 && ready()) {   // out of limbo with no event for it (left the combat some other way)
@@ -11399,6 +11511,8 @@ struct Screen {
 #include "ui/mapink.inl"
 #include "ui/cardfx.inl"
 #include "ui/smallfx.inl"
+#include "ui/minty.inl"
+#include "ui/ragdoll.inl"
 };
 
 // ---- the rooms (src/ui/rooms/*.inl: one struct each, sharing this file's helpers)
@@ -11409,6 +11523,7 @@ struct Screen {
 #include "ui/rooms/room_actend.inl"
 #include "ui/rooms/room_event.inl"
 #include "ui/home.inl"
+const char* encounterNameOf(const std::string& key) { return HomeUi::encounterName(key); }
 #include "ui/devmenu.inl"
 
 std::unique_ptr<RoomUi> makeNeowRoom(Screen& s, bool done) { auto r = std::make_unique<EventRoomUi>(s, "Neow"); r->neowDone = done; return r; }
@@ -11524,6 +11639,7 @@ int run() {
         while (aptMainLoop()) { hidScanInput(); if (hidKeysDown() & KEY_START) break; gspWaitForVBlank(); }
     }
     registerRedCards(); registerColorlessCards(); registerGreenCards(); registerBlueCards(); registerPurpleCards();
+    modui::load(); ach::modsInPlay = modui::any();    // before anything points into the card tables
     gfx::spineInit(); std::srand((unsigned)svcGetSystemTick());
     auto s = std::make_unique<Screen>();
     s->initCache();
@@ -11554,11 +11670,14 @@ int run() {
     #if defined(STS3DS_AUTOPLAY)
     devMenu.timing = true;    // dev autoplay: the timings and memory up from the start
 #endif
+    bool again = false;                              // a new version or new mods: the system starts the game once more
     int homeOut = 0; constexpr int kHomeOut = 120;   // frames of the fade out to the menu
     double cpuMs = 0, frameMs = 0; u64 last = svcGetSystemTick();
     double pf[4] = {}, pk[2] = {}; int pkN = 0; (void)pf; (void)pk; (void)pkN;   // dev: logic, hand, top, touch (ms); the worst frame of the last two seconds
     while (aptMainLoop() && g_sheet && g_scene) {
         const u64 tLoop = svcGetSystemTick(); (void)tLoop;
+        // Super Fast Mode: more steps a frame while a fight goes on. What the mod leaves at its own speed (menus, the map, rooms, speech) is mostly elsewhere
+        pace::extra = !home && s && s->c && !s->roomless && !s->viewPile && !s->rwMode && !s->deathUp() && !s->settingsUp() && !s->ftueShown() && !devMenu.on ? modui::g_fast.steps : 0;
         pace::step();                                 // an Old 3DS behind time: this step is not drawn
 #if defined(STS3DS_DEVFILE)
         dev::watch(home ? "home" : s->encounter);
@@ -11616,7 +11735,7 @@ int run() {
         if (home) {                                   // MainMenuScreen: the run starts once it has faded out
             u64 h0 = svcGetSystemTick();
             home->input(down, up, held);
-            if (home->quit) break;
+            if (home->quit) { again = home->restart; break; }
             home->tick();
             sfx::update(); music::update(1.0f / 60);
             if (home->done) {
@@ -11735,6 +11854,6 @@ int run() {
     gfx::spineFini();
     ui::fontsFree();
     for (C2D_SpriteSheet sh : {g_sheet, g_scene, g_map, g_relics, g_relicsL, g_camp, g_ghost, g_treasure, g_shop, g_event, g_title, g_clouds, g_ftue, g_eventBg, g_powers, g_powbig, g_potions, g_options, g_city, g_beyond}) if (sh) C2D_SpriteSheetFree(sh);
-    disk::stop(); artq::stop(); music::exit(); sfx::exit(); C2D_Fini(); C3D_Fini(); romfsExit(); gfxExit(); return 0;
+    net::stop(); disk::stop(); artq::stop(); music::exit(); sfx::exit(); C2D_Fini(); C3D_Fini(); romfsExit(); gfxExit(); if (again) updater::restart(); return 0;
 }
 } // namespace proto
