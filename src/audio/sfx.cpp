@@ -23,10 +23,11 @@ std::unordered_map<std::string, Clip> g_clips;
 ndspWaveBuf g_wave[kChannels];
 int g_next = 0;
 u32 g_tick = 0;                              // updates so far
-constexpr u32 kKeep = 2 * 1024 * 1024;       // small memory: this much sound is kept (all of it is 37 MB)
+// How much sound is kept (all of it is 37 MB: on a New 3DS too, a few hours of play filled the memory with it)
+u32 keep() { constexpr u32 M = 1024 * 1024; return pace::small ? (pace::tight() ? M : 2 * M) : pace::low() ? 4 * M : 12 * M; }
 bool looping(const Clip& c);
 
-// Small memory: lets go of the sounds played longest ago until the rest fit in `most`. Never one that is playing, or was
+// Lets go of the sounds played longest ago until the rest fit in `most`. Never one that is playing, or was
 // a second ago (the DSP may still be reading it).
 void trim(u32 most) {
     u32 sum = 0; for (auto& kv : g_clips) sum += kv.second.samples * 2;
@@ -47,14 +48,14 @@ void trim(u32 most) {
 const Clip* load(const char* key) {
     auto it = g_clips.find(key);
     if (it != g_clips.end()) { it->second.used = g_tick; return it->second.data ? &it->second : nullptr; }
-    if (pace::small) trim(pace::tight() ? kKeep / 2 : kKeep);
+    trim(keep());
     Clip& c = g_clips[key];
     char path[96]; std::snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", key);
     FILE* f = std::fopen(path, "rb");
     if (!f) return nullptr;
     std::fseek(f, 0, SEEK_END); long n = std::ftell(f); std::fseek(f, 0, SEEK_SET);
     c.data = (s16*)linearAlloc(n); c.used = g_tick;
-    if (!c.data && pace::small) { trim(0); if (!(c.data = (s16*)linearAlloc(n))) { std::fclose(f); g_clips.erase(key); return nullptr; } }   // full: tried again the next time
+    if (!c.data) { trim(0); if (!(c.data = (s16*)linearAlloc(n))) { std::fclose(f); g_clips.erase(key); return nullptr; } }   // full: tried again the next time
     if (c.data && std::fread(c.data, 1, n, f) == (size_t)n) { c.samples = (u32)(n / 2); DSP_FlushDataCache(c.data, n); }
     else { if (c.data) linearFree(c.data); c.data = nullptr; }
     std::fclose(f);

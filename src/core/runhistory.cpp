@@ -93,10 +93,13 @@ bool readFloor(const std::string& s, FloorRecord& f) {
     return true;
 }
 
-bool appendRun(const char* path, const RunRecord& r) {
+std::string runText(const RunRecord& r) {
     std::string s = "\nrun=" + writeHeader(r) + "\ndeck=" + join(r.deck) + "\nrelics=" + join(r.relics) + "\n";   // a new line first: a torn block may have left none
     for (auto& f : r.path) s += "fl=" + writeFloor(f) + "\n";
-    s += "end=1\n";
+    return s + "end=1\n";
+}
+bool appendRun(const char* path, const RunRecord& r) {
+    const std::string s = runText(r);
     FILE* f = std::fopen(path, "ab"); if (!f) return false;
     const bool ok = std::fwrite(s.data(), 1, s.size(), f) == s.size();
     return std::fclose(f) == 0 && ok;

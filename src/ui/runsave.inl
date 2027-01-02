@@ -22,14 +22,15 @@ static int saveSlot() { return g_profiles.def >= 0 ? g_profiles.def : 0; }
 // The class whose save the slot holds (one run at a time, as the menu allows: Play only without a save); -1 none
 static int savedClassIndex() {
     for (int k = 0; k < kClassCount; k++)
-        if (FILE* f = std::fopen(savePath(saveSlot(), (PlayerClass)k).c_str(), "r")) { std::fclose(f); return k; }
+        if (disk::exists(savePath(saveSlot(), (PlayerClass)k))) return k;
     return -1;
 }
 static PlayerClass savedClass() { const int k = savedClassIndex(); return k < 0 ? PlayerClass::Ironclad : (PlayerClass)k; }
 static bool saveExists() { return savedClassIndex() >= 0; }
-static void deleteSave() { for (int k = 0; k < kClassCount; k++) { const std::string p = savePath(saveSlot(), (PlayerClass)k); std::remove(p.c_str()); std::remove((p + ".ink").c_str()); } }
+static void deleteSave() { for (int k = 0; k < kClassCount; k++) { const std::string p = savePath(saveSlot(), (PlayerClass)k); disk::remove(p); disk::remove(p + ".ink"); } }
 
 // The profile's finished runs (the original's runs/<slot>_<CLASS> folders, a file a run)
+static std::string histFile(int slot) { disk::flush(); return histPath(slot); }   // to read it: all of it on the card first
 static std::string histPath(int slot) { return "sdmc:/3ds/sts3ds/" + (slot <= 0 ? std::string() : std::to_string(slot) + "_") + "history.txt"; }
 
 struct SaveMap {
@@ -134,12 +135,8 @@ void saveRun(int type) {
         }
         m.list("rewards", r);
     }
-    mkdir("sdmc:/3ds", 0777); mkdir("sdmc:/3ds/sts3ds", 0777);
-    const std::string path = savePath(saveSlot(), run.cls), tmp = path + ".tmp";
-    FILE* f = std::fopen(tmp.c_str(), "w"); if (!f) return;
-    for (auto& e : m.kv) std::fprintf(f, "%s=%s\n", e.first.c_str(), e.second.c_str());
-    std::fclose(f);
-    std::remove(path.c_str()); std::rename(tmp.c_str(), path.c_str());   // AsyncSaver: the old one only once the new is whole
+    std::string s; for (auto& e : m.kv) { s += e.first; s += '='; s += e.second; s += '\n'; }
+    disk::write(savePath(saveSlot(), run.cls), std::move(s));
     gameSaved();
 }
 
@@ -187,15 +184,14 @@ void drawGameSaved() {                                      // ticked here: once
 // ---- reading
 static bool readSave(SaveMap& m) {
     const int k = savedClassIndex(); if (k < 0) return false;
-    FILE* f = std::fopen(savePath(saveSlot(), (PlayerClass)k).c_str(), "r"); if (!f) return false;
+    std::string all; if (!disk::read(savePath(saveSlot(), (PlayerClass)k), all)) return false;
     m.put("class", characterDef((PlayerClass)k).id);                      // the class is the file's name
-    char line[16384];
-    while (std::fgets(line, sizeof line, f)) {
-        std::string l = line; while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+    for (size_t at = 0, e; at < all.size(); at = e + 1) {
+        e = std::min(all.find('\n', at), all.size());
+        std::string l = all.substr(at, e - at); while (!l.empty() && l.back() == '\r') l.pop_back();
         size_t eq = l.find('='); if (eq == std::string::npos) continue;
         m.kv.push_back({l.substr(0, eq), l.substr(eq + 1)});
     }
-    std::fclose(f);
     return m.num("version") == 1 && m.find("seed") && m.find("deck") && m.find("room");
 }
 // A saved run given up from the menu, for the history (the original writes none for it; the port keeps it, as a run given
@@ -219,7 +215,7 @@ static void recordAbandoned() {
         t.goldGained = at(8); t.mysteryMachine = at(9); t.elites2Slain = at(10); t.elites3Slain = at(11); }
     t.floorNum = r.floor;
     r.score = calcScore(t, deck, (int)r.relics.size(), poop, r.maxHp - ch->maxHp, false, r.playtime, false, r.asc).total;
-    appendRun(histPath(saveSlot()).c_str(), r);
+    disk::append(histPath(saveSlot()), runText(r));
 }
 static int savedFloor() { SaveMap m; return readSave(m) ? (int)m.num("floor") : 0; }
 static bool savedStandard() { SaveMap m; return readSave(m) && !m.num("daily") && !m.num("trial") && !m.num("seed_set"); }   // Settings.isStandardRun

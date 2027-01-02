@@ -296,7 +296,7 @@ int stRow = -9; float stT = 1; std::vector<RunHeader> stRuns;   // the row held;
 void openStats() {
     state = STATS; statsA = 0; statsCls = -2; statsPress = stRow = -9; achSel = -1; achScroll = achVel = 0; stT = 0; s.retX = -400 * Screen::kRetK;
     if (!g_charsel) g_charsel = C2D_SpriteSheetLoad("romfs:/gfx/charsel.t3x");
-    stRuns = listRuns(Screen::histPath(Screen::saveSlot()).c_str());
+    stRuns = listRuns(Screen::histFile(Screen::saveSlot()).c_str());
     for (int c = 0; c <= kClassCount; c++) { const int k = c == kClassCount ? -1 : c; stMet[c] = stCards(k); stOpen[c] = stUnlocked(false, k); }
     stMetR = stRelics(); stOpenR = stUnlocked(true, -1); stFill(0);
 }

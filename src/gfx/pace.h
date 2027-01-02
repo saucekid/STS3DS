@@ -18,6 +18,7 @@ extern bool small;               // little memory: 16-bit textures (lowmem.cpp),
 extern double ms[3]; extern int n[2], force;
 #endif
 void init(bool isNew);
+bool low();                      // a New 3DS with little linear memory left
 bool tight();                    // small memory, and little of it left: the caches let go of what was used longest ago
 void toVram(C3D_Tex* t);         // small memory: a texture that stays for good into the video memory, where it fits
 std::string lowPath(const char* path);   // small memory: the sheet's copy in romfs/low, or empty

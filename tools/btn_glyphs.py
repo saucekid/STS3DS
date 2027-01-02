@@ -82,6 +82,31 @@ def build():
     out["btn_selsmall"] = letters(body(14, 14, disc, GREY), "SE", 3, 4, GREY)   # SELECT where a round button's icon stands
     return out
 
+def big(font):
+    """The same buttons at twice the size (28 px; the capsule 48 x 20) for Input Settings' top screen, their letters in `font`."""
+    global S
+    from PIL import ImageFont
+    def word(im, t, size, col, dx=0):
+        k = 8; w, h = im.size; m = Image.new("L", (w * k, h * k), 0)
+        ImageDraw.Draw(m).text((w * k / 2 + dx * k, h * k / 2), t, font=ImageFont.truetype(font, size * k), fill=255, anchor="mm"); m = m.resize((w, h), Image.BOX)
+        b = m.getbbox(); m = ImageChops.offset(m, 0, round((h - b[1] - b[3]) / 2))            # its ink in the middle
+        im.alpha_composite(Image.merge("RGBA", [Image.new("L", (w, h), c) for c in mix(col, (0, 0, 0), 0.62)] + [ImageChops.offset(m, 0, 1)]))
+        im.alpha_composite(Image.merge("RGBA", [Image.new("L", (w, h), 255)] * 3 + [m])); return im
+    def twice(w, h, shape, col):
+        global shrink
+        one = shrink; shrink = lambda im, w, h: one(im, w * 2, h * 2)
+        try: return body(w, h, shape, col)
+        finally: shrink = one
+    out = {}
+    for k, col in (("A", RED), ("B", YELLOW), ("X", BLUE), ("Y", GREEN)): out["big_" + k.lower()] = word(twice(14, 14, disc, col), k, 20, col)
+    for k, left in (("L", True), ("R", False), ("ZL", True), ("ZR", False)): out["big_" + k.lower()] = word(twice(14, 14, shoulder(left), GREY), k, 18 if len(k) == 1 else 15, GREY)
+    def cap(d, i): d.rounded_rectangle((i * S, i * S, (24 - i) * S - 1, (10 - i) * S - 1), (5 - i) * S, fill=255)
+    for k in ("SELECT", "START"): out["big_" + k.lower()] = word(twice(24, 10, cap, GREY), k, 11, GREY)
+    def pad(d, i):
+        for b in ((4, 0, 10, 14), (0, 4, 14, 10)): d.rounded_rectangle(((b[0] + i) * S, (b[1] + i) * S, (b[2] - i) * S - 1, (b[3] - i) * S - 1), 1.2 * S, fill=255)
+    out["big_pad"] = twice(14, 14, pad, DARK)
+    return out
+
 if __name__ == "__main__":                                 # a look at the set: python tools/btn_glyphs.py out.png
     import sys
     o = Image.new("RGB", (1500, 300), (34, 46, 54)); x = 8

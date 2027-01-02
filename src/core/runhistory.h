@@ -44,6 +44,7 @@ void diffRelics(const std::vector<std::string>& before, const std::vector<std::s
 std::string writeFloor(const FloorRecord& f);           // one line, tabs between the fields
 bool readFloor(const std::string& s, FloorRecord& f);
 
+std::string runText(const RunRecord& r);                // its block, as the file holds it
 bool appendRun(const char* path, const RunRecord& r);   // false: not (wholly) written
 std::vector<RunHeader> listRuns(const char* path);      // newest first
 bool loadRun(const char* path, const RunHeader& h, RunRecord& r);

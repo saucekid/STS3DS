@@ -574,6 +574,8 @@ def main(assets, romfs, build, header):
     op_add("abandon", shrink_clean(Image.open(os.path.join(opd, "abandon.png")), (132, 30)))
     ex = Image.open(os.path.join(opd, "quitButton.png"))
     op_add("exit", shrink_clean(ex, (round(ex.width * OPK), round(ex.height * OPK))))
+    import btn_glyphs                                          # Input Settings' top screen: the console's buttons, large
+    for nm, im in btn_glyphs.big(os.path.join(assets, "font", "Kreon-Bold.ttf")).items(): op_add(nm, im)
     with open(os.path.join(build, "options.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("op_%s.png" % k for k in op_names) + "\n")
     with open(os.path.join(build, "shop.t3s"), "w") as f: f.write("--atlas -f rgba -z auto\n" + "\n".join("sh_%s.png" % k for k in sh_names) + "\n")
     # ShopScreen, OnSaleTag: the languages with signs of their own, the same sheet with those

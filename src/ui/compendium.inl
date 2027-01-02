@@ -171,7 +171,16 @@ void compStep(int d) {                                  // the arrows / L R: the
     int& sel = compMode == 1 ? libSel : compMode == 2 ? relSel : potSel;
     const int n = compMode == 1 ? (int)libCards.size() : compMode == 2 ? (int)relList.size() : (int)potList.size();
     if (!n) return;
-    sel = sel < 0 ? 0 : std::max(0, std::min(n - 1, sel + d));
+    if (sel < 0) sel = 0;
+    else if (compMode == 1 || d == 1 || d == -1) sel = Screen::gridTo(sel, d, n, 4);
+    else {                                              // the relics' and potions' lists: the next row's nearest
+        const auto& xs = compMode == 2 ? relXs : potXs; const auto& ys = compMode == 2 ? relY : potY; int to = -1;
+        for (int i = 0; i < n; i++) if ((ys[i] - ys[sel]) * d > 0) {
+            const float dy = std::fabs(ys[i] - ys[sel]), was = to < 0 ? 1e9f : std::fabs(ys[to] - ys[sel]);
+            if (dy < was - 1 || (dy < was + 1 && std::fabs(xs[i] - xs[sel]) < std::fabs(xs[to] - xs[sel]))) to = i;
+        }
+        if (to >= 0) sel = to;
+    }
     float y = compMode == 1 ? kGridY + (sel / 4) * 108.0f : (compMode == 2 ? relY : potY)[sel] - 24;   // the grid follows
     float h = compMode == 1 ? 105 : 48;
     if (compMode == 1 && sel < 4) compVel = 0; else if (y - compVel < 0) compVel = y - 8; else if (y + h - compVel > 196) compVel = y + h - 196;
@@ -222,8 +231,7 @@ void compInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
     }
     int& sel2 = compMode == 1 ? libSel : compMode == 2 ? relSel : potSel;
     if (down & KEY_B) { if (sel2 >= 0) sel2 = -1; else compBack(); return; }
-    if (down & (KEY_L | KEY_DLEFT)) compStep(-1);
-    if (down & (KEY_R | KEY_DRIGHT)) compStep(1);
+    if (const int d = s.gridMove(down, held, 4)) compStep(d);
     if (compMode == 1 && (down & KEY_Y)) { s.viewUpgrade = !s.viewUpgrade; sfx::play("UI_CLICK_1", 1, 0.8f); }
     if (compMode == 1 && (down & KEY_SELECT)) { libSortBy(libSort < 0 ? 0 : libAsc[libSort] ? libSort : (libSort + 1) % 4); return; }   // up, down, the next one
     if (compMode == 1 && (down & (KEY_X))) { libTab = (libTab + 1) % kLibTabs; sfx::play("UI_CLICK_1", 1, 0.8f); libFill(); return; }
@@ -246,7 +254,7 @@ void compInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
         if (up & KEY_TOUCH) { upPress = false; if (onUpgrade(lastX, lastY)) { s.viewUpgrade = !s.viewUpgrade; sfx::play("UI_CLICK_1", 1, 0.8f); } }
         return;
     }
-    if ((held & KEY_TOUCH) && compDragY >= 0 && (std::abs(tp.px - compTapX) > 6 || std::abs(tp.py - compTapY) > 6)) compMoved = true;
+    if ((held & KEY_TOUCH) && compDragY >= 0 && (std::abs(tp.px - compTapX) > Screen::kTap || std::abs(tp.py - compTapY) > Screen::kTap)) compMoved = true;
     if (compMoved) libSortPress = -1;
     if ((up & KEY_TOUCH) && libSortPress >= 0) { const int p = libSortPress; libSortPress = -1; compDragY = -1; libSortBy(p); return; }
     if ((up & KEY_TOUCH) && compDragY >= 0 && !compMoved) {   // a tap: pick what is under it (not under Return / View Upgrade)
@@ -263,10 +271,7 @@ void compInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
     if ((held & KEY_TOUCH) && compDragY >= 0) compVel = compDragS + (compDragY - tp.py) * 1.6f;
     if (up & KEY_TOUCH) compDragY = -1;
     float v = 0;
-    if (held & KEY_DUP) v -= 6;
-    if (held & KEY_DDOWN) v += 6;
-    circlePosition cp; hidCircleRead(&cp);
-    if (std::abs(cp.dy) > 20) v -= cp.dy / 20.0f;
+    v -= stickY() / 20;
     compVel += v;
     if (compDragY < 0) {
         if (compVel > compMax()) compVel += (compMax() - compVel) * 10.0f / 60;

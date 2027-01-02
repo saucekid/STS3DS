@@ -25,11 +25,12 @@ struct SettingsView {
     float bench = 0;             // port: the top screen's lift for a demonstration, seconds left
     int lastX = 0, lastY = 0;
     bool saved = false;          // saveExists() as the menu opened: a look at the SD card each frame took 40 ms
-    bool goInput = false;        // the Input Settings tab was picked (the main menu only): HomeUi opens it
+    bool goInput = false;        // the Input Settings tab was picked on the main menu: HomeUi opens it
+    bool input = false;          // port: that tab is up, in a run (inputset.inl)
     bool fromMenu = false;       // opened from the main menu: no run, so no Abandon Run or Save & Quit ribbons
     int langPick = -1;           // the language list: the one lit, -1 closed
 } st;
-enum { OPT_SHAKE, OPT_MASTER, OPT_MUSIC, OPT_SOUND, OPT_BLOCKED, OPT_HANDCONF, OPT_AUTOAIM, OPT_SUM, OPT_FAST, OPT_NOFX, OPT_LANG, OPT_ABANDON, OPT_EXIT, OPT_N };
+enum { OPT_SHAKE, OPT_MASTER, OPT_MUSIC, OPT_SOUND, OPT_BLOCKED, OPT_HANDCONF, OPT_AUTOAIM, OPT_SUM, OPT_FAST, OPT_NOFX, OPT_GAP, OPT_LANG, OPT_ABANDON, OPT_EXIT, OPT_N };
 bool settingsUp() const { return st.on; }
 bool canOpenSettings() const { return run.active && !deathUp() && !ftueUp() && fadeDir == 0; }
 
@@ -40,37 +41,38 @@ static constexpr float kSlX = 216, kSlW = 60;                       // Slider: t
 static constexpr float kOptRetDy = 41;                              // Return sits under the folder, clear of Preferences
 static float optRowY(int k) {                                        // a row's centre line
     switch (k) {
-    case OPT_SHAKE: return 90;
-    case OPT_NOFX: return 111;                                       // two lines
+    case OPT_SHAKE: return 89;
+    case OPT_GAP: return 132;
+    case OPT_NOFX: return textWidth(F_DESC, spr::kOptionsText[21]) <= 120 ? 110 : 106;   // one line midway, or two
     case OPT_SUM: return 168; case OPT_BLOCKED: return 182; case OPT_FAST: return 219;
     case OPT_MASTER: case OPT_MUSIC: case OPT_SOUND: return 94 + (k - OPT_MASTER) * 17;
     case OPT_HANDCONF: return 195;                                   // two lines (11 apart)
     case OPT_AUTOAIM: return 189;
-    case OPT_LANG: return 172;
+    case OPT_LANG: return 171;
     }
     return 0;
 }
-float langEnd() const { return st.fromMenu ? 310 : 287; }             // in a run: clear of Save & Quit's curl
+static constexpr float langEnd() { return 310; }
 // a row's touch box (x0, y0, x1, y1)
 static constexpr float kOptLine = 12;
 void optBox(int k, float& x0, float& y0, float& x1, float& y1) const {
     switch (k) {
-    case OPT_SHAKE: x0 = 10; x1 = 157; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
+    case OPT_SHAKE: case OPT_GAP: x0 = 10; x1 = 157; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
     case OPT_SUM: case OPT_BLOCKED: case OPT_FAST: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + 7; break;
-    case OPT_NOFX: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + kOptLine + 6; break;
+    case OPT_NOFX: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) < 110 ? 124 : 118; break;
     case OPT_HANDCONF: x0 = 10; x1 = 157; y0 = optRowY(k) - 7; y1 = optRowY(k) + kOptLine + 6; break;
     case OPT_AUTOAIM:
         x0 = 164; x1 = st.fromMenu ? 311 : 280; y0 = optRowY(k) - 8; y1 = optRowY(k) + (st.fromMenu ? 8 : kOptLine + 6); break;   // in a run: beside Save & Quit's curl
     case OPT_LANG: x0 = 164; x1 = langEnd() + 1; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
-    case OPT_ABANDON: x0 = 188; x1 = 316; y0 = 23; y1 = 48; break;
-    case OPT_EXIT: x0 = 182; x1 = 320; y0 = 216 + kOptY; y1 = 240 + kOptY; break;   // in the screen's corner
+    case OPT_ABANDON: x0 = 200; x1 = 318; y0 = 41; y1 = 63; break;
+    case OPT_EXIT: x0 = 196; x1 = 320; y0 = 216 + kOptY; y1 = 240 + kOptY; break;   // in the screen's corner
     default: x0 = 164; x1 = 311; y0 = optRowY(k) - 8; y1 = optRowY(k) + 8; break;
     }
 }
 bool optShown(int k) const { return !st.fromMenu || (k != OPT_ABANDON && k != OPT_EXIT); }   // port: the language in a run too (the game: on the main menu only)
 bool onOpt(int k, int px, int py) const { if (!optShown(k)) return false; float x0, y0, x1, y1; optBox(k, x0, y0, x1, y1); return px >= x0 && px < x1 && py >= y0 && py < y1; }
 int& optVolume(int k) { return k == OPT_MASTER ? g_opt.master : k == OPT_MUSIC ? g_opt.music : g_opt.sound; }
-bool& optToggle(int k) { return k == OPT_SHAKE ? g_opt.shake : k == OPT_BLOCKED ? g_opt.blocked : k == OPT_AUTOAIM ? g_opt.autoAim : k == OPT_SUM ? g_opt.sum : k == OPT_FAST ? g_opt.fast : k == OPT_NOFX ? g_opt.noFx : g_opt.handConf; }
+bool& optToggle(int k) { return k == OPT_SHAKE ? g_opt.shake : k == OPT_BLOCKED ? g_opt.blocked : k == OPT_AUTOAIM ? g_opt.autoAim : k == OPT_SUM ? g_opt.sum : k == OPT_FAST ? g_opt.fast : k == OPT_NOFX ? g_opt.noFx : k == OPT_GAP ? g_opt.noGap : g_opt.handConf; }
 static bool isSlider(int k) { return k >= OPT_MASTER && k <= OPT_SOUND; }
 
 // SettingsScreen.open: UI_CLICK_1, the cancel button ("Return"), the black screen; the hand and the bar's pop-ups put away
@@ -88,12 +90,12 @@ static void dropBox(float x, float y, float w, float h, float z, float a) {
     C2D_DrawImageAt(img(g_sheet, spr::ui_tips_bot), x, y + h - e, z, &t, k, e / 15);
 }
 // closeCurrentScreen
-void closeSettings() { st.on = false; st.grab = st.press = -1; st.pop = 0; }
+void closeSettings() { if (st.input) { st.input = false; inA = 0; } st.on = false; st.grab = st.press = -1; st.pop = 0; }
 
 // ToggleButton.toggle: the pref written at once (gamePref.flush)
 void flipOption(int k) {
     bool& v = optToggle(k); v = !v;
-    g_prefs.put(k == OPT_SHAKE ? "Screen Shake" : k == OPT_BLOCKED ? "Blocked Damage" : k == OPT_AUTOAIM ? "Auto Aim" : k == OPT_SUM ? "Summed Damage" : k == OPT_FAST ? "Fast Mode" : k == OPT_NOFX ? "Particle Effects" : "Hand Confirmation", v ? 1 : 0);
+    g_prefs.put(k == OPT_SHAKE ? "Screen Shake" : k == OPT_BLOCKED ? "Blocked Damage" : k == OPT_AUTOAIM ? "Auto Aim" : k == OPT_SUM ? "Summed Damage" : k == OPT_FAST ? "Fast Mode" : k == OPT_NOFX ? "Particle Effects" : k == OPT_GAP ? "Map No Gap" : "Hand Confirmation", v ? 1 : 0);
     sfx::play("UI_CLICK_1");
     if (k == OPT_SHAKE && v) { st.bench = 1.2f; screenShake(50, 0.5f); }            // port: shown on the room
     if (k == OPT_BLOCKED && v && c && c->inCombat && !c->player.isDead) {
@@ -150,9 +152,10 @@ static int optNext(int k, int dir) {
         /* BLOCKED  */ {OPT_SUM, OPT_HANDCONF, -1, OPT_AUTOAIM},
         /* HANDCONF */ {OPT_BLOCKED, OPT_FAST, -1, OPT_AUTOAIM},
         /* AUTOAIM  */ {OPT_LANG, OPT_EXIT, OPT_BLOCKED, -1},
-        /* SUM      */ {OPT_NOFX, OPT_BLOCKED, -1, OPT_AUTOAIM},
+        /* SUM      */ {OPT_GAP, OPT_BLOCKED, -1, OPT_AUTOAIM},
         /* FAST     */ {OPT_HANDCONF, -1, -1, OPT_EXIT},
-        /* NOFX     */ {OPT_SHAKE, OPT_SUM, -1, OPT_SOUND},
+        /* NOFX     */ {OPT_SHAKE, OPT_GAP, -1, OPT_MUSIC},
+        /* GAP      */ {OPT_NOFX, OPT_SUM, -1, OPT_SOUND},
         /* LANG     */ {OPT_SOUND, OPT_AUTOAIM, OPT_BLOCKED, -1},
         /* ABANDON  */ {-1, OPT_MASTER, OPT_SHAKE, -1},
         /* EXIT     */ {OPT_AUTOAIM, -1, OPT_FAST, -1},
@@ -163,11 +166,15 @@ static int optNext(int k, int dir) {
 static bool onPopYes(int px, int py) { return std::fabs(px - 116) < 42 && std::fabs(py - 176) < 18; }
 static bool onPopNo(int px, int py) { return std::fabs(px - 204) < 42 && std::fabs(py - 176) < 18; }
 
-void inputTab() { sfx::play("UI_CLICK_1"); closeSettings(); st.goInput = true; }   // OptionsPanel.clicked(inputSettingsHb)
+void inputTab() { sfx::play("UI_CLICK_1"); if (!st.fromMenu) { st.input = true; inOpen(); return; } closeSettings(); st.goInput = true; }   // OptionsPanel.clicked(inputSettingsHb)
 void settingsInput(u32 down, u32 up, u32 held) {
     touchPosition t; hidTouchRead(&t);
     if (down & KEY_TOUCH) buttonsMode = false;
     else if (down & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_DLEFT | KEY_DRIGHT | KEY_DUP | KEY_DDOWN)) buttonsMode = true;
+    if (st.input) {                                      // the other tab: its Return and its first tab both lead back to this one
+        if (inInput(down, up, held, t) != IN_NONE) { st.input = false; inA = 0; sfx::play("UI_CLICK_1"); retX = -400 * kRetK; retPress = false; }
+        return;
+    }
     if (st.pop) {                                        // ConfirmPopup: Yes / No
         if (down & KEY_TOUCH) st.popPress = onPopYes(t.px, t.py) ? 1 : onPopNo(t.px, t.py) ? 0 : -1;
         if (held & KEY_TOUCH) { st.lastX = t.px; st.lastY = t.py; }
@@ -196,7 +203,7 @@ void settingsInput(u32 down, u32 up, u32 held) {
     if (down & KEY_TOUCH) {
         st.lastX = t.px; st.lastY = t.py;
         if (onReturn(t.px, t.py, kOptRetDy)) { retPress = true; return; }
-        if (st.fromMenu && t.px >= 112 && t.px < 214 && t.py >= kOptY && t.py < kOptY + 20) { inputTab(); return; }
+        if (t.px >= 112 && t.px < 214 && t.py >= kOptY && t.py < kOptY + 20) { inputTab(); return; }
         for (int k = 0; k < OPT_N; k++) {
             if (!onOpt(k, t.px, t.py)) continue;
             st.focus = k;
@@ -218,7 +225,7 @@ void settingsInput(u32 down, u32 up, u32 held) {
         if (st.press >= 0) { int k = st.press; st.press = -1; if (onOpt(k, st.lastX, st.lastY)) pressOption(k); }
         return;
     }
-    if ((down & KEY_R) && st.fromMenu) { inputTab(); return; }   // pageRightViewExhaust
+    if (down & KEY_R) { inputTab(); return; }   // pageRightViewExhaust
     if (down & KEY_B) { sfx::play("UI_CLICK_1"); closeSettings(); return; }   // the cancel button's key
     const int dir = (down & KEY_DUP) ? 0 : (down & KEY_DDOWN) ? 1 : (down & KEY_DLEFT) ? 2 : (down & KEY_DRIGHT) ? 3 : -1;
     if (dir >= 2 && isSlider(st.focus)) {                // Slider: inspectLeft / inspectRight
@@ -243,6 +250,7 @@ void settingsTick() {
     }
 #endif
     st.a = std::min(1.0f, st.a + dt / 0.2f);
+    if (st.input) inA = std::min(1.0f, inA + dt / 0.2f);
     st.popA = ease::lerp(st.popA, st.pop ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 3));
     if (st.bench > 0) st.bench = std::max(0.0f, st.bench - dt);
 }
@@ -254,6 +262,7 @@ void settingsTop() {
     float dark = 0.85f * st.a * (1 - 0.6f * lift);
     const float y0 = st.fromMenu ? 0 : 22;               // the main menu has no bar: the black covers the whole screen
     C2D_DrawRectSolid(-8, y0, 0.996f, 416, 240 - y0, C(0, 0, 0, (u8)(255 * dark)));
+    if (st.input) { C2D_DrawRectSolid(-8, y0, 0.9965f, 416, 240 - y0, C(8, 10, 14, (u8)(170 * inA))); inTop(0.997f, 0.0001f); return; }
     if (!buttonsMode) return;
     C2D_DrawRectSolid(-8, 212, 0.9965f, 416, 28, C(0, 0, 0, (u8)(255 * st.a)));   // the room's own button line goes under it
     u32 col = C(191, 191, 191, (u8)(255 * st.a));
@@ -339,16 +348,17 @@ void languageList(float a) {                             // the languages, the o
 void settingsBottom() {
     if (!st.on) return;
     const float a = st.a, z = 0.996f;
-    C2D_DrawRectSolid(0, 0, z, 320, 240, C(0, 0, 0, (u8)(217 * a)));
+    if (st.input) { C2D_DrawRectSolid(0, 0, z, 320, 240, C(0, 0, 0)); inBottom(z + 0.0002f, 0.0001f); return; }
+    C2D_DrawRectSolid(0, 0, z, 320, 240, C(0, 0, 0, (u8)(255 * a)));   // port: all black, or the hand shows in the strip under the folder
     // port: the folder stands over the bar (the touch boxes follow: settingsInput)
     C2D_Flush(); C2D_ViewReset(); C2D_ViewTranslate(0, -kOptY);
     C2D_ImageTint at; C2D_AlphaImageTint(&at, a);
-    if (st.fromMenu) C2D_DrawImageAt(img(g_options, spr::opt::input_tab), 0, kOptY, z + 0.0001f, &at, 1, 1);   // INPUT_SETTINGS_EDGES behind it: the other tab
+    C2D_DrawImageAt(img(g_options, spr::opt::input_tab), 0, kOptY, z + 0.0001f, &at, 1, 1);   // INPUT_SETTINGS_EDGES behind it: the other tab
     C2D_DrawImageAt(img(g_options, spr::opt::folder), 0, kOptY, z + 0.0002f, &at, 1, 1);
     setOutlineColor(C(0, 0, 0)); ui::setShadow(1, 0.25f);
     auto header = [&](const char* s, float cx, float y) { drawText(F_BOLD, s, cx, y, z + 0.0004f, withAlpha(kGold, a), 1, false); };
     { ui::Fit fit(F_SMALL, spr::kOptionsText[1], 90); drawTextInkCentred(F_SMALL, spr::kOptionsText[1], 60, 32, z + 0.0004f, withAlpha(kGold, a), 1, false); }   // HEADER_TEXT on the tab
-    if (st.fromMenu) { ui::Fit fit(F_SMALL, spr::kInputText[0], 86); drawTextInkCentred(F_SMALL, spr::kInputText[0], 163, 32, z + 0.0004f, withAlpha(C(191, 191, 191), a), 1, false); }   // the other tab
+    { ui::Fit fit(F_SMALL, spr::kInputText[0], 86); drawTextInkCentred(F_SMALL, spr::kInputText[0], 163, 32, z + 0.0004f, withAlpha(C(191, 191, 191), a), 1, false); }   // the other tab
     header(spr::kOptionsText[2], 83, 66); header(spr::kOptionsText[5], 238, 66);              // Graphics, Sound
     header(spr::kOptionsText[8], 83, 145); header(spr::kOptionsText[12], 238, 145);           // Preferences, Miscellaneous
     ui::setShadow(0, 0); setOutlineColor(0);
@@ -374,7 +384,8 @@ void settingsBottom() {
     }
     // port: Disable Particle Effects stands under Graphics (the game has it with the preferences, five long lines), and
     // the two damage numbers' labels are short enough for a line each ("Display summed up damage in gold", "... blocked ...")
-    toggle(OPT_NOFX, 23, optRowY(OPT_NOFX)); optWrap(spr::kOptionsText[21], 34, optRowY(OPT_NOFX), 120, zw, kCream, a);
+    toggle(OPT_NOFX, 23, optRowY(OPT_NOFX)); optWrap(spr::kOptionsText[21], 34, optRowY(OPT_NOFX), 120, zw, kCream, a, 11);
+    toggle(OPT_GAP, 23, optRowY(OPT_GAP)); optText(tr("No gap across the map"), 34, optRowY(OPT_GAP), zw, kCream, a);   // port
     toggle(OPT_SUM, 21, optRowY(OPT_SUM)); optText(tr("Summed damage in gold"), 31, optRowY(OPT_SUM), zw, kCream, a);
     toggle(OPT_BLOCKED, 21, optRowY(OPT_BLOCKED)); optText(tr("Blocked damage in blue"), 31, optRowY(OPT_BLOCKED), zw, kCream, a);
     toggle(OPT_HANDCONF, 21, optRowY(OPT_HANDCONF)); optWrap(optPart(spr::kOptionsText[9], 2), 31, optRowY(OPT_HANDCONF), 125, zw, kCream, a, 11);
@@ -394,21 +405,25 @@ void settingsBottom() {
     // AbandonRunButton at the tab (its label 15 px right of the art's centre in buttonLabelFont, gold), and
     // ExitGameButton's ribbon from the bottom-right corner (the label 50 px right of and 170 px under its centre,
     // losePowerFont, gold; Exit Game when there is no save); additive white at 0.2 over the focused or pressed one
-    auto ribbon = [&](int k, int sprite, float cx, float cy, float lx, float ly, const char* label, float sc = 1) {
+    auto ribbon = [&](int k, int sprite, float cx, float cy, float lx, float ly, const char* label, float sc, float sy) {
         C2D_Image im = img(g_options, sprite);
-        drawCentred(im, cx, cy, z + 0.001f, 0, &at, sc, sc);
+        drawCentred(im, cx, cy, z + 0.001f, 0, &at, sc, sy);
         if ((buttonsMode && st.focus == k && !st.pop) || st.press == k) {
             additive(true); C2D_ImageTint h; C2D_PlainImageTint(&h, C(255, 255, 255, (u8)(51 * a)), 0);
-            drawCentred(im, cx, cy, z + 0.0011f, 0, &h, sc, sc); additive(false);
+            drawCentred(im, cx, cy, z + 0.0011f, 0, &h, sc, sy); additive(false);
         }
         setOutlineColor(C(0, 0, 0)); ui::setShadow(1, 0.25f);
-        ui::Fit fit(F_BOLD, label, k == OPT_ABANDON ? 112 : 104);
-        drawTextInkCentred(F_BOLD, label, lx, ly, z + 0.0012f, withAlpha(kGold, a), 1, false);
+        const float room = k == OPT_ABANDON ? 88 : 78;       // the ribbon's flat part; a longer label in the smaller letters
+        const ui::Font f = textWidth(F_BOLD, label) > room ? F_SMALL : F_BOLD;
+        ui::Fit fit(f, label, room);
+        drawTextInkCentred(f, label, lx, ly, z + 0.0012f, withAlpha(kGold, a), 1, false);
         ui::setShadow(0, 0); setOutlineColor(0);
     };
     if (!st.fromMenu) {                                  // in a run only (CardCrawlGame.mode GAMEPLAY)
-        ribbon(OPT_ABANDON, spr::opt::abandon, 252, 35, 256, 34, spr::kAbandonRunText[0]);
-        ribbon(OPT_EXIT, spr::opt::exit, 254, 190 + kOptY, 266, 230 + kOptY, st.saved ? spr::kOptionsText[16] : spr::kExitGameText[0], 0.92f);   // a little smaller: its curl clears Sound
+        // Abandon Run hangs on the folder's top edge as in the game (19 px under its top), in the empty band over Sound, clear
+        // of the other tab; Save & Quit's curl is drawn smaller, up the folder's right edge and under the language box
+        ribbon(OPT_ABANDON, spr::opt::abandon, 259, 52, 262, 51, spr::kAbandonRunText[0], 0.88f, 0.84f);
+        ribbon(OPT_EXIT, spr::opt::exit, 260, 198 + kOptY, 263, 229 + kOptY, st.saved ? spr::kOptionsText[16] : spr::kExitGameText[0], 0.8f, 0.7f);
     }
     if (buttonsMode && !st.pop && st.langPick < 0 && st.focus < OPT_ABANDON) optHighlight(st.focus, z + 0.0008f, a);
     returnButton(z + 0.0014f, spr::kSettingsScreenText[4], kOptRetDy);

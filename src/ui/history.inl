@@ -90,7 +90,7 @@ static u32 hisResultColor(const RunHeader& h) { return h.victory ? C(127, 255, 0
 void openHistory() {
     if (!hisSheet) hisSheet = C2D_SpriteSheetLoad("romfs:/gfx/history.t3x");
     state = HISTORY; hisA = 0; hisOpen = false; hisItem = -1; hisCls = hisWin = hisType = -1; s.retX = -400 * Screen::kRetK; s.retPress = false;
-    hisAll = listRuns(Screen::histPath(Screen::saveSlot()).c_str());
+    hisAll = listRuns(Screen::histFile(Screen::saveSlot()).c_str());
     hisFilter();
 }
 void hisFilter() {
@@ -106,7 +106,7 @@ void hisLoad() {
     hisCards.clear(); hisRelics.clear(); hisRelicLine.clear(); hisDeckLine.clear(); hisDeckN = 0;
     evictCardArt([](const CardDef*) { return false; });
     if (hisSel >= (int)hisRuns.size()) return;
-    hisLoaded = loadRun(Screen::histPath(Screen::saveSlot()).c_str(), hisAll[hisRuns[hisSel]], hisRun);
+    hisLoaded = loadRun(Screen::histFile(Screen::saveSlot()).c_str(), hisAll[hisRuns[hisSel]], hisRun);
     if (!hisLoaded) return;
     float y = 8; int col = 0;
     for (int i = 0; i < (int)hisRun.path.size(); i++) {

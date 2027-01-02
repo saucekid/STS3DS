@@ -17,6 +17,7 @@
 namespace pace {
 bool small = false;
 
+bool low() { return !small && linearSpaceFree() < 10 * 1024 * 1024; }
 bool tight() { return small && linearSpaceFree() < 6 * 1024 * 1024; }
 
 void toVram(C3D_Tex* t) {
@@ -84,7 +85,7 @@ extern "C" C2D_SpriteSheet __wrap_C2D_SpriteSheetLoad(const char* path) {
     const std::string low = pace::lowPath(path);
     if (!low.empty()) path = low.c_str();
     C2D_SpriteSheet sh = __real_C2D_SpriteSheetLoad(path);
-    if (!sh && pace::small) { sfx::purge(); sh = __real_C2D_SpriteSheetLoad(path); }   // no room: the sounds go first
+    if (!sh) { sfx::purge(); sh = __real_C2D_SpriteSheetLoad(path); }   // no room: the sounds go first
     // The main sheet, the character and the acts' rooms stay as they are: always on screen, and there is room for them
     for (const char* k : {"/sprites.t3x", "/char_", "/scene.t3x", "/city.t3x", "/beyond.t3x"}) if (std::strstr(path, k)) return sh;
     if (sh && pace::small && C2D_SpriteSheetCount(sh)) pace::shrink(C2D_SpriteSheetGetImage(sh, 0).tex);

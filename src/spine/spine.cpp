@@ -173,10 +173,10 @@ float Timeline::curvePercent(int frame, float percent) const {
 
 bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::string* error) {
     auto fail = [&](const char* m) { if (error) *error = m; return false; };
-    JsonValue root;
-    if (!parseJson(text, len, root)) return fail("bad json");
+    JsonDoc doc; const JsonValue& root = doc.root;
+    if (!parseJson(text, len, doc)) return fail("bad json");
     if (const JsonValue* bs = root.get("bones")) {
-        for (const JsonValue& b : bs->items) {
+        for (const JsonValue& b : bs->items()) {
             BoneData d;
             d.name = b.s("name", "");
             if (const char* p = b.s("parent", nullptr)) { d.parent = findBone(p); if (d.parent < 0) return fail("bone parent"); }
@@ -187,7 +187,7 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
         }
     }
     if (const JsonValue* ss = root.get("slots")) {
-        for (const JsonValue& s : ss->items) {
+        for (const JsonValue& s : ss->items()) {
             SlotData d;
             d.name = s.s("name", "");
             d.bone = findBone(s.s("bone", ""));
@@ -200,12 +200,12 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
         }
     }
     auto boneList = [&](const JsonValue* arr, std::vector<int>& out) {
-        if (arr) for (const JsonValue& v : arr->items) out.push_back(findBone(v.str));
+        if (arr) for (const JsonValue& v : arr->items()) out.push_back(findBone(v.str));
         for (int b : out) if (b < 0) return false;
         return true;
     };
     if (const JsonValue* is = root.get("ik")) {
-        for (const JsonValue& k : is->items) {
+        for (const JsonValue& k : is->items()) {
             IkData d; d.name = k.s("name", "");
             if (!boneList(k.get("bones"), d.bones) || d.bones.empty() || d.bones.size() > 2) return fail("ik bones");
             d.target = findBone(k.s("target", "")); if (d.target < 0) return fail("ik target");
@@ -214,7 +214,7 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
         }
     }
     if (const JsonValue* ts = root.get("transform")) {
-        for (const JsonValue& k : ts->items) {
+        for (const JsonValue& k : ts->items()) {
             TransformData d; d.name = k.s("name", "");
             if (!boneList(k.get("bones"), d.bones)) return fail("transform bones");
             d.target = findBone(k.s("target", "")); if (d.target < 0) return fail("transform target");
@@ -225,7 +225,7 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
         }
     }
     if (const JsonValue* ps = root.get("path")) {
-        for (const JsonValue& k : ps->items) {
+        for (const JsonValue& k : ps->items()) {
             PathData d; d.name = k.s("name", "");
             if (!boneList(k.get("bones"), d.bones)) return fail("path bones");
             d.target = findSlot(k.s("target", "")); if (d.target < 0) return fail("path target");
@@ -242,14 +242,14 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
     skin.resize(slots.size());
     if (const JsonValue* skins = root.get("skins")) {
         const JsonValue* def = skins->get("default");
-        if (def) for (size_t si = 0; si < def->keys.size(); si++) {
-            int slot = findSlot(def->keys[si]);
+        if (def) for (size_t si = 0; si < def->keys().size(); si++) {
+            int slot = findSlot(def->keys()[si]);
             if (slot < 0) continue;
-            const JsonValue& atts = def->items[si];
-            for (size_t ai = 0; ai < atts.keys.size(); ai++) {
-                const JsonValue& m = atts.items[ai];
+            const JsonValue& atts = def->items()[si];
+            for (size_t ai = 0; ai < atts.keys().size(); ai++) {
+                const JsonValue& m = atts.items()[ai];
                 auto a = std::make_unique<Attachment>();
-                a->name = atts.keys[ai];
+                a->name = atts.keys()[ai];
                 a->path = m.s("path", a->name.c_str());
                 a->color = hexColor(m.s("color", nullptr));
                 std::string type = m.s("type", "region");
@@ -283,7 +283,7 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
                     const JsonValue* uvs = m.get("uvs"); const JsonValue* tris = m.get("triangles"); const JsonValue* vs = m.get("vertices");
                     if (!r || !uvs || !tris || !vs) continue;
                     readVertices(*vs, (int)uvs->size(), *a);
-                    for (const JsonValue& t : tris->items) a->triangles.push_back((uint16_t)t.num);
+                    for (const JsonValue& t : tris->items()) a->triangles.push_back((uint16_t)t.num);
                     float u, v, u2, v2; r->uv(atlas, u, v, u2, v2);
                     float W = u2 - u, H = v2 - v;
                     for (size_t i = 0; i + 1 < uvs->size(); i += 2) {
@@ -297,7 +297,7 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
                     a->closed = m.boolean("closed", false); a->constantSpeed = m.boolean("constantSpeed", true);
                     int vc = m.i("vertexCount", 0);
                     if (const JsonValue* vs = m.get("vertices")) readVertices(*vs, vc * 2, *a);
-                    if (const JsonValue* ls = m.get("lengths")) for (const JsonValue& l : ls->items) a->lengths.push_back((float)l.num);
+                    if (const JsonValue* ls = m.get("lengths")) for (const JsonValue& l : ls->items()) a->lengths.push_back((float)l.num);
                 } else if (type == "boundingbox") {
                     a->type = AttachmentType::BoundingBox;
                     int vc = m.i("vertexCount", 0);
@@ -309,9 +309,9 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
     }
     // Animations
     if (const JsonValue* anims = root.get("animations")) {
-        for (size_t ai = 0; ai < anims->keys.size(); ai++) {
-            Animation an; an.name = anims->keys[ai];
-            const JsonValue& am = anims->items[ai];
+        for (size_t ai = 0; ai < anims->keys().size(); ai++) {
+            Animation an; an.name = anims->keys()[ai];
+            const JsonValue& am = anims->items()[ai];
             float dur = 0;
             auto keyed = [&](Timeline& t, const JsonValue& keys, int stride, auto&& fill) {
                 t.stride = stride;
@@ -326,11 +326,11 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
                 }
                 if (n) dur = std::fmax(dur, t.frames[(size_t)(n - 1) * stride]);
             };
-            if (const JsonValue* bs = am.get("bones")) for (size_t bi = 0; bi < bs->keys.size(); bi++) {
-                int bone = findBone(bs->keys[bi]); if (bone < 0) continue;
-                const JsonValue& tls = bs->items[bi];
-                for (size_t ti = 0; ti < tls.keys.size(); ti++) {
-                    const std::string& tn = tls.keys[ti]; const JsonValue& keys = tls.items[ti];
+            if (const JsonValue* bs = am.get("bones")) for (size_t bi = 0; bi < bs->keys().size(); bi++) {
+                int bone = findBone(bs->keys()[bi]); if (bone < 0) continue;
+                const JsonValue& tls = bs->items()[bi];
+                for (size_t ti = 0; ti < tls.keys().size(); ti++) {
+                    const std::string& tn = tls.keys()[ti]; const JsonValue& keys = tls.items()[ti];
                     Timeline t; t.index = bone;
                     if (tn == "rotate") { t.kind = Timeline::Rotate; keyed(t, keys, 2, [](const JsonValue& k, float* f, int) { f[0] = k.f("angle", 0); }); }
                     else if (tn == "translate" || tn == "scale" || tn == "shear") {
@@ -341,11 +341,11 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
                     an.timelines.push_back(std::move(t));
                 }
             }
-            if (const JsonValue* ss = am.get("slots")) for (size_t si = 0; si < ss->keys.size(); si++) {
-                int slot = findSlot(ss->keys[si]); if (slot < 0) continue;
-                const JsonValue& tls = ss->items[si];
-                for (size_t ti = 0; ti < tls.keys.size(); ti++) {
-                    const std::string& tn = tls.keys[ti]; const JsonValue& keys = tls.items[ti];
+            if (const JsonValue* ss = am.get("slots")) for (size_t si = 0; si < ss->keys().size(); si++) {
+                int slot = findSlot(ss->keys()[si]); if (slot < 0) continue;
+                const JsonValue& tls = ss->items()[si];
+                for (size_t ti = 0; ti < tls.keys().size(); ti++) {
+                    const std::string& tn = tls.keys()[ti]; const JsonValue& keys = tls.items()[ti];
                     Timeline t; t.index = slot;
                     if (tn == "attachment") {
                         t.kind = Timeline::Attachment;
@@ -358,52 +358,52 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
                     an.timelines.push_back(std::move(t));
                 }
             }
-            if (const JsonValue* is = am.get("ik")) for (size_t k = 0; k < is->keys.size(); k++) {
-                int idx = -1; for (size_t j = 0; j < iks.size(); j++) if (iks[j].name == is->keys[k]) idx = (int)j;
+            if (const JsonValue* is = am.get("ik")) for (size_t k = 0; k < is->keys().size(); k++) {
+                int idx = -1; for (size_t j = 0; j < iks.size(); j++) if (iks[j].name == is->keys()[k]) idx = (int)j;
                 if (idx < 0) continue;
                 Timeline t; t.kind = Timeline::Ik; t.index = idx;
-                keyed(t, is->items[k], 3, [](const JsonValue& v, float* f, int) { f[0] = v.f("mix", 1); f[1] = v.boolean("bendPositive", true) ? 1.0f : -1.0f; });
+                keyed(t, is->items()[k], 3, [](const JsonValue& v, float* f, int) { f[0] = v.f("mix", 1); f[1] = v.boolean("bendPositive", true) ? 1.0f : -1.0f; });
                 an.timelines.push_back(std::move(t));
             }
-            if (const JsonValue* ts = am.get("transform")) for (size_t k = 0; k < ts->keys.size(); k++) {
-                int idx = -1; for (size_t j = 0; j < transforms.size(); j++) if (transforms[j].name == ts->keys[k]) idx = (int)j;
+            if (const JsonValue* ts = am.get("transform")) for (size_t k = 0; k < ts->keys().size(); k++) {
+                int idx = -1; for (size_t j = 0; j < transforms.size(); j++) if (transforms[j].name == ts->keys()[k]) idx = (int)j;
                 if (idx < 0) continue;
                 Timeline t; t.kind = Timeline::Transform; t.index = idx;
-                keyed(t, ts->items[k], 5, [](const JsonValue& v, float* f, int) { f[0] = v.f("rotateMix", 1); f[1] = v.f("translateMix", 1); f[2] = v.f("scaleMix", 1); f[3] = v.f("shearMix", 1); });
+                keyed(t, ts->items()[k], 5, [](const JsonValue& v, float* f, int) { f[0] = v.f("rotateMix", 1); f[1] = v.f("translateMix", 1); f[2] = v.f("scaleMix", 1); f[3] = v.f("shearMix", 1); });
                 an.timelines.push_back(std::move(t));
             }
-            if (const JsonValue* ps = am.get("paths")) for (size_t k = 0; k < ps->keys.size(); k++) {
-                int idx = -1; for (size_t j = 0; j < paths.size(); j++) if (paths[j].name == ps->keys[k]) idx = (int)j;
+            if (const JsonValue* ps = am.get("paths")) for (size_t k = 0; k < ps->keys().size(); k++) {
+                int idx = -1; for (size_t j = 0; j < paths.size(); j++) if (paths[j].name == ps->keys()[k]) idx = (int)j;
                 if (idx < 0) continue;
-                const JsonValue& tls = ps->items[k];
-                for (size_t ti = 0; ti < tls.keys.size(); ti++) {
-                    const std::string& tn = tls.keys[ti];
+                const JsonValue& tls = ps->items()[k];
+                for (size_t ti = 0; ti < tls.keys().size(); ti++) {
+                    const std::string& tn = tls.keys()[ti];
                     Timeline t; t.index = idx;
                     if (tn == "position" || tn == "spacing") {
                         t.kind = tn == "position" ? Timeline::PathPosition : Timeline::PathSpacing;
                         std::string key = tn;
-                        keyed(t, tls.items[ti], 2, [key](const JsonValue& v, float* f, int) { f[0] = v.f(key.c_str(), 0); });
+                        keyed(t, tls.items()[ti], 2, [key](const JsonValue& v, float* f, int) { f[0] = v.f(key.c_str(), 0); });
                     } else if (tn == "mix") {
                         t.kind = Timeline::PathMix;
-                        keyed(t, tls.items[ti], 3, [](const JsonValue& v, float* f, int) { f[0] = v.f("rotateMix", 1); f[1] = v.f("translateMix", 1); });
+                        keyed(t, tls.items()[ti], 3, [](const JsonValue& v, float* f, int) { f[0] = v.f("rotateMix", 1); f[1] = v.f("translateMix", 1); });
                     } else continue;
                     an.timelines.push_back(std::move(t));
                 }
             }
             const JsonValue* deform = am.get("deform"); if (!deform) deform = am.get("ffd");
-            if (deform) for (size_t sk = 0; sk < deform->keys.size(); sk++) {
-                if (deform->keys[sk] != "default") continue;
-                const JsonValue& slotsMap = deform->items[sk];
-                for (size_t si = 0; si < slotsMap.keys.size(); si++) {
-                    int slot = findSlot(slotsMap.keys[si]); if (slot < 0) continue;
-                    const JsonValue& attMap = slotsMap.items[si];
-                    for (size_t ai2 = 0; ai2 < attMap.keys.size(); ai2++) {
-                        const Attachment* att = attachment(slot, attMap.keys[ai2]);
+            if (deform) for (size_t sk = 0; sk < deform->keys().size(); sk++) {
+                if (deform->keys()[sk] != "default") continue;
+                const JsonValue& slotsMap = deform->items()[sk];
+                for (size_t si = 0; si < slotsMap.keys().size(); si++) {
+                    int slot = findSlot(slotsMap.keys()[si]); if (slot < 0) continue;
+                    const JsonValue& attMap = slotsMap.items()[si];
+                    for (size_t ai2 = 0; ai2 < attMap.keys().size(); ai2++) {
+                        const Attachment* att = attachment(slot, attMap.keys()[ai2]);
                         if (!att || (att->type != AttachmentType::Mesh && att->type != AttachmentType::Path)) continue;
                         bool weighted = !att->bones.empty();
                         size_t dl = weighted ? att->vertices.size() / 3 * 2 : att->vertices.size();
                         Timeline t; t.kind = Timeline::Deform; t.index = slot; t.attachment = att;
-                        keyed(t, attMap.items[ai2], 1, [&](const JsonValue& v, float*, int) {
+                        keyed(t, attMap.items()[ai2], 1, [&](const JsonValue& v, float*, int) {
                             std::vector<float> d;
                             const JsonValue* vv = v.get("vertices");
                             if (!vv) d = weighted ? std::vector<float>(dl, 0.0f) : att->vertices;
@@ -430,7 +430,7 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
                         order.assign(sc, -1);
                         std::vector<int> unchanged(sc - offs->size());
                         int orig = 0, un = 0;
-                        for (const JsonValue& o : offs->items) {
+                        for (const JsonValue& o : offs->items()) {
                             int si = findSlot(o.s("slot", ""));
                             while (orig != si) unchanged[un++] = orig++;
                             order[orig + o.i("offset", 0)] = orig; orig++;
@@ -443,7 +443,7 @@ bool SkeletonData::load(const char* text, size_t len, const Atlas& atlas, std::s
                 std::fill(t.curves.begin(), t.curves.end(), 0.0f);
                 an.timelines.push_back(std::move(t));
             }
-            if (const JsonValue* ev = am.get("events")) for (const JsonValue& e : ev->items) { an.events.push_back(e.f("time", 0)); dur = std::fmax(dur, an.events.back()); }
+            if (const JsonValue* ev = am.get("events")) for (const JsonValue& e : ev->items()) { an.events.push_back(e.f("time", 0)); dur = std::fmax(dur, an.events.back()); }
             an.duration = dur;
             animations.push_back(std::move(an));
         }

@@ -1,5 +1,7 @@
 #include <atomic>
 #include <malloc.h>
+#include "platform/disk.h"
+#include <new>
 #include "core/lang.h"
 #include "lang.h"
 #include "ui/proto.h"
@@ -79,18 +81,22 @@ struct Prefs {
     void use(int slot) { path = pathFor(slot); v.clear(); loaded = false; }
     void load() {
         loaded = true;
-        if (FILE* f = std::fopen(path.c_str(), "r")) {
-            char k[64]; int x;
-            while (std::fscanf(f, " %63[^=]=%d", k, &x) == 2) v[k] = x;
-            std::fclose(f);
+        std::string s; disk::read(path, s);
+        for (size_t at = 0; at < s.size();) {
+            size_t e = s.find('\n', at); if (e == std::string::npos) e = s.size();
+            const size_t q = s.find('=', at);
+            if (q < e && q > at) v[s.substr(at, q - at)] = std::atoi(s.c_str() + q + 1);
+            at = e + 1;
         }
     }
     int get(const char* k, int def = 0) { if (!loaded) load(); auto it = v.find(k); return it == v.end() ? def : it->second; }
     void put(const char* k, int x) {
         if (!loaded) load();
-        v[k] = x;
-        mkdir("sdmc:/3ds", 0777); mkdir("sdmc:/3ds/sts3ds", 0777);
-        if (FILE* f = std::fopen(path.c_str(), "w")) { for (auto& e : v) std::fprintf(f, "%s=%d\n", e.first.c_str(), e.second); std::fclose(f); }
+        v[k] = x; save();
+    }
+    void save() const {
+        std::string s; for (auto& e : v) s += e.first + "=" + std::to_string(e.second) + "\n";
+        disk::write(path, std::move(s));
     }
 } g_prefs;
 // Note For Yourself's card (NOTE_CARD, NOTE_UPGRADE), kept from run to run: "NOTE_CARD.<card id>" = its upgrades + 1, as
@@ -194,7 +200,7 @@ inline void load(bool hasProfile, bool hasSave) {
 // again whenever the profile's prefs file changes, and the volumes handed to the audio. Volumes as whole percents.
 struct Options {
     std::string path; int master = 50, music = 50, sound = 50; bool shake = true, blocked = false, handConf = false, autoAim = true, unlockAll = false;
-    bool sum = false, fast = false, noFx = false;        // SHOW_DMG_SUM, FAST_MODE, DISABLE_EFFECTS (pref "Particle Effects": on = none)
+    bool sum = false, fast = false, noFx = false, noGap = false;        // SHOW_DMG_SUM, FAST_MODE, DISABLE_EFFECTS (pref "Particle Effects": on = none)
     void apply() const { sfx::setGain(master * sound / 10000.0f); music::setGain(master * music / 10000.0f); sfx::setMusicGain(master * music / 10000.0f); }
     void sync() {
         if (path == g_prefs.path) return;
@@ -203,6 +209,7 @@ struct Options {
         shake = g_prefs.get("Screen Shake", 1) != 0; blocked = g_prefs.get("Blocked Damage", 0) != 0; handConf = g_prefs.get("Hand Confirmation", 0) != 0;
         autoAim = g_prefs.get("Auto Aim", 1) != 0;           // port only: on by default
         sum = g_prefs.get("Summed Damage", 0) != 0; fast = g_prefs.get("Fast Mode", 0) != 0; noFx = g_prefs.get("Particle Effects", 0) != 0;
+        noGap = g_prefs.get("Map No Gap", 0) != 0;           // port only: the map goes on from screen to screen, no strip lost between them
         unlockAll = unlocks::everythingPref();
         apply();
     }
@@ -214,12 +221,12 @@ struct Profiles {
     static constexpr const char* kPath = "sdmc:/3ds/sts3ds/slots.txt";
     void load() {
         def = -1; for (auto& n : name) n.clear(); for (long& p : playtime) p = 0;
-        FILE* f = std::fopen(kPath, "r"); if (!f) return;
-        char line[160];
-        while (std::fgets(line, sizeof line, f)) {
-            char* eq = std::strchr(line, '='); if (!eq) continue;
-            *eq = 0; std::string k = line, val = eq + 1;
-            while (!val.empty() && (val.back() == '\n' || val.back() == '\r')) val.pop_back();
+        std::string s; if (!disk::read(kPath, s)) return;
+        for (size_t at = 0, e; at < s.size(); at = e + 1) {
+            e = std::min(s.find('\n', at), s.size());
+            const size_t q = s.find('=', at); if (q >= e) continue;
+            const std::string k = s.substr(at, q - at); std::string val = s.substr(q + 1, e - q - 1);
+            while (!val.empty() && val.back() == '\r') val.pop_back();
             if (k == "DEFAULT_SLOT") def = std::atoi(val.c_str());
             if (k == "LANGUAGE") language = val;
             for (int i = 0; i < 3; i++) {
@@ -227,15 +234,12 @@ struct Profiles {
                 if (k == "PLAYTIME_" + std::to_string(i)) playtime[i] = std::atol(val.c_str());
             }
         }
-        std::fclose(f);
         if (def < -1 || def > 2) def = -1;
     }
     void save() {
-        mkdir("sdmc:/3ds", 0777); mkdir("sdmc:/3ds/sts3ds", 0777);
-        FILE* f = std::fopen(kPath, "w"); if (!f) return;
-        std::fprintf(f, "DEFAULT_SLOT=%d\n", def); if (!language.empty()) std::fprintf(f, "LANGUAGE=%s\n", language.c_str());
-        for (int i = 0; i < 3; i++) std::fprintf(f, "PROFILE_NAME_%d=%s\nPLAYTIME_%d=%ld\n", i, name[i].c_str(), i, playtime[i]);
-        std::fclose(f);
+        std::string s = "DEFAULT_SLOT=" + std::to_string(def) + "\n"; if (!language.empty()) s += "LANGUAGE=" + language + "\n";
+        for (int i = 0; i < 3; i++) { const std::string n = std::to_string(i); s += "PROFILE_NAME_" + n + "=" + name[i] + "\nPLAYTIME_" + n + "=" + std::to_string(playtime[i]) + "\n"; }
+        disk::write(kPath, std::move(s));
     }
 } g_profiles;
 
@@ -272,28 +276,38 @@ extern C2D_SpriteSheet g_sheet, g_powers, g_powbig, g_potions;
 // kPotExtra the potions', from kChrExtra the run's character's (its energy orb, [E] icon, shoulders, corpse)
 // The buttons as the player has set them (Input Settings; InputActionSet's bindings): action i is on button phys[i]. The
 // game reads the actions, by the names of their first buttons; the prompts' glyphs follow through img().
+// START and SELECT trade only with each other: the prompts have no small glyph for START. A New 3DS's ZL and ZR are second
+// buttons for any action (`ext`, -1 none; at first L's and R's).
 namespace keymap {
-constexpr int N = 7;
-constexpr u32 kKey[N] = {KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_SELECT};
-constexpr int kGlyph[N] = {spr::btn_a, spr::btn_b, spr::btn_x, spr::btn_y, spr::btn_lb, spr::btn_rb, spr::btn_select};
-inline int phys[N] = {0, 1, 2, 3, 4, 5, 6}; inline u32 raw = 0; inline std::string path; inline bool moved = false;
+constexpr int N = 8, kProceed = 6, kOptions = 7;
+constexpr u32 kKey[N] = {KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_SELECT, KEY_START}, kExt[2] = {KEY_ZL, KEY_ZR};
+constexpr int kGlyph[N] = {spr::btn_a, spr::btn_b, spr::btn_x, spr::btn_y, spr::btn_lb, spr::btn_rb, spr::btn_select, spr::btn_select};
+inline int phys[N] = {0, 1, 2, 3, 4, 5, 6, 7}, ext[2] = {4, 5}; inline u32 raw = 0; inline std::string path; inline bool moved = false;
 inline std::string key(int i) { return "KEYMAP." + std::to_string(i); }
 inline void check() {                                     // a damaged file: back to the first buttons
     u32 seen = 0; for (int p : phys) if (p >= 0 && p < N) seen |= 1u << p;
-    if (seen != (1u << N) - 1) for (int i = 0; i < N; i++) phys[i] = i;
+    if (seen != (1u << N) - 1 || (phys[kProceed] != 7 && phys[kOptions] != 7)) for (int i = 0; i < N; i++) phys[i] = i;
+    for (int& e : ext) if (e < -1 || e >= N) e = -1;
     moved = false; for (int i = 0; i < N; i++) moved |= phys[i] != i;
 }
-inline void sync() { if (path == g_prefs.path) return; path = g_prefs.path; for (int i = 0; i < N; i++) phys[i] = g_prefs.get(key(i).c_str(), i); check(); }   // each profile its own
-inline void store() { for (int i = 0; i < N; i++) g_prefs.v[key(i)] = phys[i]; g_prefs.put(key(0).c_str(), phys[0]); check(); }
-inline void assign(int a, int b) { for (int i = 0; i < N; i++) if (phys[i] == b) { std::swap(phys[i], phys[a]); break; } store(); }
-inline void reset() { for (int i = 0; i < N; i++) phys[i] = i; store(); }
+inline void sync() { if (path == g_prefs.path) return; path = g_prefs.path; for (int i = 0; i < N; i++) phys[i] = g_prefs.get(key(i).c_str(), i); ext[0] = g_prefs.get("KEYMAP.ZL", 4); ext[1] = g_prefs.get("KEYMAP.ZR", 5); check(); }   // each profile its own
+inline void store() { for (int i = 0; i < N; i++) g_prefs.v[key(i)] = phys[i]; g_prefs.v["KEYMAP.ZL"] = ext[0]; g_prefs.put("KEYMAP.ZR", ext[1]); check(); }
+inline bool takes(int a, int b) { for (int i = 0; i < N; i++) if (phys[i] == b) return !((b == 7 && a < kProceed) || (phys[a] == 7 && i < kProceed)); return false; }
+inline bool assign(int a, int b) {
+    if (!takes(a, b)) return false;
+    for (int i = 0; i < N; i++) if (phys[i] == b) {
+        std::swap(phys[i], phys[a]); break; }
+    store(); return true;
+}
+inline void second(int a, int z) { ext[z] = ext[z] == a ? -1 : a; store(); }   // ZL or ZR: on the action, or off it again
+inline void reset() { for (int i = 0; i < N; i++) phys[i] = i; ext[0] = 4; ext[1] = 5; store(); }
 inline u32 map(u32 k) {
-    if (!moved) return k;
-    u32 r = k; for (u32 b : kKey) r &= ~b;
+    u32 r = k & ~(KEY_ZL | KEY_ZR); for (u32 b : kKey) r &= ~b;
     for (int i = 0; i < N; i++) if (k & kKey[phys[i]]) r |= kKey[i];
+    for (int z = 0; z < 2; z++) if ((k & kExt[z]) && ext[z] >= 0) r |= kKey[ext[z]];
     return r;
 }
-inline int glyph(int i) { for (int a = 0; a < N; a++) if (kGlyph[a] == i) return a != N - 1 && phys[a] == N - 1 ? spr::btn_selsmall : kGlyph[phys[a]]; return i; }
+inline int glyph(int i) { for (int a = 0; a <= kProceed; a++) if (kGlyph[a] == i) return a != kProceed && phys[a] == kProceed ? spr::btn_selsmall : kGlyph[phys[a]]; return i; }
 }
 C2D_Image img(C2D_SpriteSheet sh, int i) {
     if (keymap::moved && sh == g_sheet && i >= spr::btn_a && i <= spr::btn_select) i = keymap::glyph(i);
@@ -317,13 +331,21 @@ bool drawCentred(C2D_Image im, float x, float y, float z, float angle, const C2D
     im.subtex = &st;
     return C2D_DrawImageAtRotated(im, x, y, z, angle, t, sx, sy);
 }
-// START, as the SELECT pill: the packer's capsule with the word on it, 32 px wide. Always START's (the capsule's own sprite
-// follows Input Settings, so it is taken from the sheet directly).
-float startPill(float x, float yc, float z, float a) {
+// A button by its place in keymap::kKey, 32 px wide: START and SELECT as the packer's capsule with the word on it, the others
+// their glyph (taken from the sheet directly: img() would follow Input Settings once more).
+float keyPill(int b, float x, float yc, float z, float a) {
     C2D_ImageTint t; C2D_AlphaImageTint(&t, a);
-    C2D_DrawImageAt(C2D_SpriteSheetGetImage(g_sheet, spr::btn_select), x, yc - 7, z, &t, 1, 1);
-    drawText(F_TINY, "START", x + 16, yc - ui::inkMid(F_TINY, 'S'), z + 0.0005f, C(255, 255, 255, (u8)(255 * a)), 1, false);
+    const C2D_Image im = C2D_SpriteSheetGetImage(g_sheet, keymap::kGlyph[b]);
+    C2D_DrawImageAt(im, x + 16 - im.subtex->width / 2.0f, yc - 7, z, &t, 1, 1);
+    if (b >= keymap::kProceed) drawText(F_TINY, b == 7 ? "START" : "SELECT", x + 16, yc - ui::inkMid(F_TINY, 'S'), z + 0.0005f, C(255, 255, 255, (u8)(255 * a)), 1, false);
     return 32;
+}
+float startPill(float x, float yc, float z, float a) { return keyPill(keymap::phys[keymap::kOptions], x, yc, z, a); }   // the options' button
+// The stick, up as positive: the Circle Pad or a New 3DS's C-Stick, whichever is pushed further; 0 at rest
+float stickY() {
+    circlePosition a, b = {}; hidCircleRead(&a); if (!pace::old) irrstCstickRead(&b);
+    const int v = std::abs(a.dy) >= std::abs(b.dy) ? a.dy : b.dy;
+    return std::abs(v) > 20 ? (float)v : 0;
 }
 void draw(C2D_SpriteSheet sh, int i, float x, float y, float z = 0.5f, float s = 1.0f) {
     C2D_DrawImageAt(img(sh, i), x, y, z, nullptr, s, s);
@@ -485,7 +507,7 @@ void flushCardArt() {
     if (pace::dry) return;
     for (auto sh : g_cardArtFree) C2D_SpriteSheetFree(sh);
     g_cardArtFree.clear(); g_artFrame++;
-    if (!pace::tight()) return;                                   // an Old 3DS running low: the face not seen for longest, past two seconds
+    if (!pace::tight() && !pace::low()) return;                   // running low: the face not seen for longest, past two seconds
     size_t o = g_cardArt.size();
     for (size_t i = 0; i < g_cardArt.size(); i++) if (g_artFrame - g_cardArt[i].used > 120 && (o == g_cardArt.size() || g_cardArt[i].used < g_cardArt[o].used)) o = i;
     if (o == g_cardArt.size()) return;
@@ -969,17 +991,17 @@ inline int ftue = 0, clean = 0;   // clean=1: no timing text (footage)
 #ifndef STS3DS_ENDDEMO
 #define STS3DS_ENDDEMO 0
 #endif
-std::string press;                  // buttons pressed on their own, one each `pressms` from 4 s in: A B X Y L R U D (up, down) < > S (start), . waits
+std::string press;                  // buttons pressed on their own, one each `pressms` from 4 s in: A B X Y L R U D (up, down) < > S (start) E (select) Z z (ZL, ZR), . waits
 int pressms = 1200, cont = 0, settings = 0, home = 0, toast = 0;   // home=1: the menu first; toast=N: achievement N - 1's popup, again and again
 u32 pressed() {
     static int f = 0; static size_t i = 0;
     if (++f < 240 || i >= press.size() || (f - 240) * 1000 / 60 < (int)i * pressms) return 0;
     switch (press[i++]) { case 'A': return KEY_A; case 'B': return KEY_B; case 'X': return KEY_X; case 'Y': return KEY_Y; case 'L': return KEY_L; case 'R': return KEY_R; case 'U': return KEY_DUP; case 'D': return KEY_DDOWN;
-                          case '<': return KEY_DLEFT; case '>': return KEY_DRIGHT; case 'S': return KEY_START; case 'M': return KEY_L | KEY_R | KEY_START;   // the hidden dev menu's
+                          case '<': return KEY_DLEFT; case '>': return KEY_DRIGHT; case 'S': return KEY_START; case 'E': return KEY_SELECT; case 'Z': return KEY_ZL; case 'z': return KEY_ZR; case 'M': return KEY_L | KEY_R | KEY_START;   // the hidden dev menu's
                           default: return 0; }
 }
 int act = STS3DS_ACTDEMO, keys = STS3DS_KEYS, emerald = STS3DS_EMERALD, enddemo = STS3DS_ENDDEMO, cls = -1, hp = 0; char room = 0;
-int asc = 0, daily = 0, loop = 0, tray = 0, view = 0, ink = 0;   // view=N: pile view N (1 the deck, 4 the map) at 8 s
+int asc = 0, daily = 0, loop = 0, tray = 0, view = 0, ink = 0, soak = 0;   // view=N: pile view N (1 the deck, 4 the map) at 8 s
 std::string pots, mods, blights;   // mods=Draft,Midas (a Custom run); daily=1; loop=N: Endless, N times round; blights=TimeMaze; tray=N: the relic tray at 8 s, its Nth item read; room=C: the boss chest
          // pots=Fire Potion,StancePotion: the belt; asc=N: the ascension level
 int gold = 0, nopre = 0; std::string relics, event, deck, mpow, language;   // deck=Glacier,Multi-Cast: in place of the starting one; mpow=7: Poison on every monster
@@ -1003,7 +1025,7 @@ void load() {
             char* e = std::strchr(l, '='); if (!e) continue;
             *e++ = 0; e[std::strcspn(e, "\r\n")] = 0; const std::string k = l; const int v = std::atoi(e);
             if (k == "act") act = v; else if (k == "lang") language = e; else if (k == "keys") keys = v; else if (k == "emerald") emerald = v; else if (k == "enddemo") enddemo = v; else if (k == "cls") cls = v;
-            else if (k == "ftue") ftue = v; else if (k == "dry") pace::force = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "ink") ink = v; else if (k == "toast") toast = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
+            else if (k == "ftue") ftue = v; else if (k == "dry") pace::force = v; else if (k == "clean") clean = v; else if (k == "play") play = v; else if (k == "end") end = v; else if (k == "hp") hp = v; else if (k == "press") press = e; else if (k == "pressms") pressms = v; else if (k == "cont") cont = v; else if (k == "settings") settings = v; else if (k == "room") room = e[0]; else if (k == "home") home = v; else if (k == "view") view = v; else if (k == "ink") ink = v; else if (k == "soak") soak = v; else if (k == "toast") toast = v; else if (k == "fight") fight = e; else if (k == "gold") gold = v; else if (k == "nopre") nopre = v; else if (k == "relics") relics = e; else if (k == "event") event = e; else if (k == "deck") deck = e; else if (k == "pots") pots = e; else if (k == "asc") asc = v; else if (k == "daily") daily = v; else if (k == "loop") loop = v; else if (k == "tray") tray = v; else if (k == "mods") mods = e; else if (k == "blights") blights = e; else if (k == "mpow") mpow = e;
         }
         std::fclose(f);
     }
@@ -1849,16 +1871,23 @@ struct Screen {
     }
     // HP bars as wide as the closest neighbour allows (Lots of Slimes and Gremlin Gang stand ~33 px apart).
     void barGeom(const Creature* cr, float& bx, float& by, float& bw) const {
-        bw = cr == &c->player ? 66 : barWidth() - 14; bx = creatureX(cr) - bw / 2; by = 184 - (findAnim(cr) ? findAnim(cr)->animY * kFieldScale : 0);
+        bw = cr == &c->player ? 66 : barWidth(cr) - 14; bx = creatureX(cr) - bw / 2; by = 184 - barLift(cr) - (findAnim(cr) ? findAnim(cr)->animY * kFieldScale : 0);
     }
-    float barWidth() const {
+    // The bars share a row under the feet; those of what floats over the others stand under it, as in the game (at the hitbox's
+    // foot: hb_y -50 for a Snake Dagger, 0 for a Bronze Orb).
+    float barLift(const Creature* cr) const {
+        const float foot = cr->id == "Dagger" ? -50 : cr->id == "BronzeOrb" ? 0 : -1e9f;
+        return foot < -1e8f ? 0 : std::max(0.0f, (static_cast<const Monster*>(cr)->posY + foot) * kFieldScale);
+    }
+    float barWidth(const Creature* cr) const {
+        if (cr->id == "Dagger" || cr->id == "Reptomancer") return cr->id == "Dagger" ? 42 : 56;   // their hitboxes': side by side they just fit
         float gap = 1e9f;
         for (size_t i = 0; i < c->monsters.size(); i++) for (size_t j = i + 1; j < c->monsters.size(); j++) {
             if (gone(c->monsters[i].get()) || gone(c->monsters[j].get())) continue;
             float d = baseX(c->monsters[i].get()) - baseX(c->monsters[j].get()); if (d < 0) d = -d; if (d < gap) gap = d; }
         float w = gap - 4; return w > 70 ? 70 : w < 28 ? 28 : w;
     }
-    bool crowded() const { return barWidth() < 50; }
+    bool crowded(const Creature* cr) const { return barWidth(cr) < 50; }
     // The skeleton (romfs/spine/<name>) and looping animation the game plays for each creature.
     const char* skeletonOf(const Creature* cr, const char*& anim, float* scale = nullptr) const {
         static const struct { const char* id; const char* skel; const char* anim; float k = 1; } kSkel[] = {
@@ -2611,6 +2640,15 @@ struct Screen {
             }
         } else if (viewPile || !fighting()) { PROF("skeltex"); gfx::spinePump(); }
     }
+    // The skeletons read so far stay (a megabyte of heap for every seven or so), until they are many: then, as a fight starts and
+    // nothing holds one, those not seen for longest go. The run's own, the next fights' and the unlock screen's stay.
+    void forgetSkeletons() {
+        unl.sk.reset();
+        gfx::spineForget([&](const std::string& n) {
+            if (n == chr().skeleton || n == "watcherEye") return true;
+            for (auto& m : c->monsters) { const char* an; if (n == skeletonOf(m.get(), an)) return true; }
+            return false; });
+    }
     void startFight(const char* key, RoomKind kind) {
         FIGHTLOG("begin");
         unlocks::seeBoss(key);                                       // the boss's usePreBattleAction: markBossAsSeen
@@ -2639,7 +2677,7 @@ struct Screen {
         randomizeScene();                // AbstractScene.nextRoom
         potOpen = potAim = barFocus = -1; potTouch = false; potionRolled = false; potionDrop = nullptr; viewPile = 0;
         rwMode = RW_NONE; rwBare = false; rw.clear(); cr.clear(); crItem = -1; endBattleTimer = 0.25f; blackA = 0; dyn = DynBanner{}; procShow = false; potRed = 0;
-        bubbles.clear(); speech.clear(); saidPower.clear(); anims.clear(); handPos.clear(); ghosts.clear(); shown.clear(); trail.clear(); shuffleLeft = 0; healLines.clear(); playedPtr = nullptr; fx.clear(); spikes.clear(); cparts.clear(); cemits.clear(); resetStance(); displayGold = -1;
+        bubbles.clear(); speech.clear(); saidPower.clear(); anims.clear(); forgetSkeletons(); handPos.clear(); ghosts.clear(); shown.clear(); trail.clear(); shuffleLeft = 0; healLines.clear(); playedPtr = nullptr; fx.clear(); spikes.clear(); cparts.clear(); cemits.clear(); resetStance(); displayGold = -1;
         wait = 0; idle = false; playedLife = 0; playedBurn = -1; playedHeld = false; playedUuid = -1; burnPs.clear(); ban = Banner(); enemyPhase = false; lastEnergy = -1; ripples.clear(); ledger.clear(); ledgerCur = nullptr; victoryHealed = false; exhParts.clear(); exhX = 360; endX = kEndX + 110; endPress = false;
         syncBelt(); c->start();
 #if defined(STS3DS_DEVFILE)
@@ -3547,7 +3585,7 @@ struct Screen {
         if (gsel.done) gsel.done(picked);
     }
     float viewMax() const {
-        if (viewPile == 4) return mapSpan() + kMapPull;
+        if (viewPile == 4) return mapSpan() + mapPull();
         if (viewPile == 6) { int rows = (trayN() + 5) / 6; return std::max(0.0f, kTrayY + rows * kTrayH + 40 - 240); }
         int n = (int)pileFor(viewPile).size(), rows = (n + 3) / 4;
         return std::max(0.0f, gridY0() + rows * 108.0f + 40 - 240);          // room under the last row for Return
@@ -3627,6 +3665,21 @@ struct Screen {
         viewT = 0; viewScroll = k == 4 ? mapScrollAtNode(mapCurY) : 0; viewDragY = -1; viewVel = viewScroll; retX = -400 * kRetK; retGlow = 0; retPress = false; viewSel = -1;
         potOpen = potAim = barFocus = -1; inspecting = false; selected = -1; targeting = false; cancelDrag();
     }
+    // The D-pad in a grid of `cols`: how many places it moves the focus, again and again while it is held. L / R: one
+    int gridRep = 0;
+    int gridMove(u32 down, u32 held, int cols) {
+        auto dir = [&](u32 k) { return k & (KEY_L | KEY_DLEFT) ? -1 : k & (KEY_R | KEY_DRIGHT) ? 1 : k & KEY_DUP ? -cols : k & KEY_DDOWN ? cols : 0; };
+        if (const int d = dir(down)) { gridRep = 0; return d; }
+        if (!dir(held)) { gridRep = 0; return 0; }
+        return ++gridRep >= 20 && gridRep % 6 == 0 ? dir(held) : 0;
+    }
+    // From place i of n: a row up or down stays on the grid, and the last row's gaps fall to its last place
+    static int gridTo(int i, int d, int n, int cols) {
+        if (d == 1 || d == -1) return std::max(0, std::min(n - 1, i + d));
+        if (d < 0) return i >= cols ? i + d : i;
+        return i + d < n ? i + d : i / cols < (n - 1) / cols ? n - 1 : i;
+    }
+    static constexpr int kTap = 10;                                // px a finger may slide in a tap
     bool viewInput(u32 down, u32 up, u32 held) {
         touchPosition t; hidTouchRead(&t);
         bool over = c->outcome() != Combat::Outcome::Ongoing;
@@ -3651,10 +3704,11 @@ struct Screen {
         int n = viewPile == 4 ? 0 : viewPile == 6 ? trayN() : (int)pileFor(viewPile).size();
         if (viewPile == 6) {                                       // the popup's arrows step through the tray; B closes it
             int m = trayN();
-            if (down & (KEY_DLEFT | KEY_L | KEY_DRIGHT | KEY_R)) {
-                if (relicSel < 0) relicSel = 0;
-                else if ((down & (KEY_DLEFT | KEY_L)) && relicSel > 0) relicSel--;
-                else if ((down & (KEY_DRIGHT | KEY_R)) && relicSel + 1 < m) relicSel++;
+            if (const int d = m ? gridMove(down, held, 6) : 0) {
+                relicSel = relicSel < 0 ? 0 : gridTo(relicSel, d, m, 6);
+                const float y = kTrayY + relicSel / 6 * kTrayH;
+                if (relicSel < 6) viewVel = 0; else if (y - 24 < viewVel) viewVel = y - 24; else if (y + 24 - viewVel > 200) viewVel = y + 24 - 200;
+                viewVel = std::min(viewMax(), std::max(0.0f, viewVel));
                 return true;
             }
             if (down & KEY_B) { if (relicSel >= 0) relicSel = -1; else viewPile = 0; return true; }
@@ -3687,10 +3741,10 @@ struct Screen {
             else if ((up & KEY_TOUCH) && sortPress >= 0) { const int p = sortPress; sortPress = -1; viewDragY = -1; sortClick(p); return true; }
         } else sortPress = -1;
         if (down & KEY_B) { if (viewSel >= 0) viewSel = -1; else if (canClose) closeView(); else if (viewPile == 4) sfx::play("CARD_REJECT"); return true; }
-        if (n && (down & (KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT))) {   // step through the pile; the grid follows
-            viewSel = viewSel < 0 ? 0 : std::max(0, std::min(n - 1, viewSel + ((down & (KEY_R | KEY_DRIGHT)) ? 1 : -1)));
+        if (const int d = n && viewPile != 6 ? gridMove(down, held, 4) : 0) {   // about the pile, from the first card in sight; the grid follows
+            viewSel = viewSel < 0 ? std::min(n - 1, 4 * std::max(0, (int)std::ceil((viewScroll - gridY0() - 20) / 108))) : gridTo(viewSel, d, n, 4);
             float y = gridY0() + (viewSel / 4) * 108.0f;
-            if (y - viewVel < 0) viewVel = y - 8; else if (y + 105 - viewVel > 196) viewVel = y + 105 - 196;
+            if (viewSel < 4) viewVel = 0; else if (y - viewVel < 0) viewVel = y - 8; else if (y + 105 - viewVel > 196) viewVel = y + 105 - 196;
             viewVel = std::min(viewMax(), std::max(0.0f, viewVel));
         }
         if (down & KEY_TOUCH) {
@@ -3707,7 +3761,7 @@ struct Screen {
             if (up & KEY_TOUCH) { retPress = false; closeView(); return true; }
             return true;
         }
-        if ((held & KEY_TOUCH) && viewDragY >= 0 && (std::abs(t.px - viewTapX) > 6 || std::abs(t.py - viewTapY) > 6)) viewTapMoved = true;
+        if ((held & KEY_TOUCH) && viewDragY >= 0 && (std::abs(t.px - viewTapX) > kTap || std::abs(t.py - viewTapY) > kTap)) viewTapMoved = true;
         if ((up & KEY_TOUCH) && viewDragY >= 0 && !viewTapMoved && n) {   // a tap, not a drag: pick that card
             int col = (int)std::floor((viewTapX - gridX0()) / 80), row = (int)std::floor((viewTapY + viewScroll - gridY0()) / 108), i = row * 4 + col;
             float cx = viewTapX - gridX0() - col * 80.0f, cy = viewTapY + viewScroll - gridY0() - row * 108.0f;
@@ -3720,10 +3774,9 @@ struct Screen {
             viewVel = viewDragS + (viewPile == 4 ? (t.py - viewDragY) : (viewDragY - t.py) * 1.6f);
         if (up & KEY_TOUCH) viewDragY = -1;
         float v = 0;
-        if (held & KEY_DUP) v += viewPile == 4 ? 6 : -6;
-        if (held & KEY_DDOWN) v += viewPile == 4 ? -6 : 6;
-        circlePosition cp; hidCircleRead(&cp);
-        if (std::abs(cp.dy) > 20) v += (viewPile == 4 ? 1 : -1) * cp.dy / 20.0f;
+        if (!n && (held & KEY_DUP)) v += viewPile == 4 ? 6 : -6;      // a grid's moves the focus
+        if (!n && (held & KEY_DDOWN)) v += viewPile == 4 ? -6 : 6;
+        v += (viewPile == 4 ? 1 : -1) * stickY() / 20;
         viewVel += v;                                     // viewVel is the target offset
         if (viewDragY < 0) {
             if (viewVel > viewMax()) viewVel += (viewMax() - viewVel) * 10.0f / 60;
@@ -4461,7 +4514,7 @@ struct Screen {
             if (!cr->isPlayer && c->player.isDead) return;           // AbstractMonster.render: no bars once the player is dead
             if (cr == &c->player && playerEscapeT >= 0) return;      // hideHealthBar: hbAlpha 0 (bar, block, powers)
             // one row of bars for every unit, so neighbours' bars line up
-            bool tight = cr != &c->player && crowded();
+            bool tight = cr != &c->player && crowded(cr);
             float bw, bx, by; barGeom(cr, bx, by, bw); bx += ox;
             float popA = battleStarted ? a.escA : 0, popY = 0;       // hbAlpha and hbYOffset: the powers come in with the bar
             if (a.hbShow > 0) { const float t = 1 - a.hbShow / 42.0f; popA *= ease::fade(t); popY = ease::lerp(60 * kGame, 0, ease::exp10Out(t)); }
@@ -4474,7 +4527,7 @@ struct Screen {
             healthBar(cr, bx, by, bw, tight);
             int idx = cr == &c->player ? 0 : c->monsterIndex(static_cast<const Monster*>(cr));
             {   // power icons, amount at the icon's lower right in 04b03 (AbstractPower.renderAmount)
-                float px = bx - 6, py = by + (tight ? 19 : 12) + (tight && (idx & 1) ? 11 : 0) - popY;
+                float px = bx - 6, py = by + (tight ? 19 : 12) + (tight && (idx & 1) && barLift(cr) == 0 ? 11 : 0) - popY;
                 const float pwA = a.deadA * popA;
                 C2D_ImageTint pt; C2D_AlphaImageTint(&pt, pwA); const u8 pa = (u8)(255 * pwA);
                 for (auto it = a.amt.begin(); it != a.amt.end();) it = cr->hasPower(it->first.c_str()) ? std::next(it) : a.amt.erase(it);   // gone: one applied again is new
@@ -4531,7 +4584,7 @@ struct Screen {
                 // intentAlpha: in over 1 s after showIntent, out over 1.5 s once the monster acts
                 if (a.intentA < a.intentTarget) a.intentA = std::min(a.intentTarget, a.intentA + 1.0f / 60);
                 else if (a.intentA > a.intentTarget) a.intentA = std::max(0.0f, a.intentA - 1.0f / 90);
-                bool tight = crowded();             // stagger crowded intents on two rows
+                bool tight = crowded(m) && barLift(m) == 0;             // stagger crowded intents on two rows
                 // refreshIntentHbLocation every frame: on the hitbox, so it follows a lunge (animX) but not a hop (animY)
                 if (!a.acted) a.intentSpr = intentIcon(m);
                 if (a.intentSpr >= 0) {
@@ -4830,21 +4883,25 @@ struct Screen {
     // 3000). MAP_UPPER_SCROLL_DEFAULT -2300 is 380 above the sheet, a black band half a small screen high.
     static constexpr float kMapEdge = 3000 - 71, kBarFoot = 24;
     static constexpr float kMapScrollLo = 504 - kMapY0 - 190 * kMapK, kMapScrollHi = kBarFoot + kMapEdge * kMapK - kMapY0;
-    static constexpr float kMapScrollSpan = kMapScrollHi - kMapScrollLo;
+    // Port: the strip between the screens hides a room's row at times. An option takes it out (mapGap 0): the touch screen
+    // shows the same, the top one 24 px further down the sheet.
+    static float mapGap() { return g_opt.noGap ? 0 : kScreenGap; }
+    static float mapLo() { return kMapScrollLo - (kScreenGap - mapGap()); }
+    static float mapTouch() { return mapLo() - (240 + mapGap()); }     // sc for the touch screen's own y
     // The Ending's map (DungeonMap.renderFinalActMap): three rooms and the Heart on one sheet, mapTop's upper edge at 1200
     // and the boss square's middle at 772 (mapOffsetY is -900 here). Port: both are 200 higher, so the Heart is whole on the
     // top screen (it sat across the gap) with the three rooms on the touch screen; the sheet fits both without scrolling,
     // with its top edge already under the bar: nothing to scroll (the game has 490 units, all of them above the sheet).
     static constexpr float kEndLift = 200;
     // Port: a hand can pull the sheet on until its top edge is the touch screen's, so the last rooms and the boss are in reach
-    static constexpr float kMapPull = 240 + kScreenGap + 4 - kBarFoot;
-    float mapSpan() const { return inEnding() ? 0 : kMapScrollSpan; }
+    static float mapPull() { return 240 + mapGap() + 4 - kBarFoot; }
+    float mapSpan() const { return inEnding() ? 0 : kMapScrollHi - mapLo(); }
     int mapLastRow() const { return (inEnding() ? ENDING_ROWS : MAP_HEIGHT) - 1; }
     float bossUnits() const { return inEnding() ? 772 + kEndLift : 2572; }
     // The scroll for a DungeonMapScreen offsetY (sc = kMapY0' terms: the screen's bottom is at units -offsetY).
     static float mapScrollFor(float offsetY) { return 504 - kMapY0 - offsetY * kMapK - kMapScrollLo; }
     // open(false): offsetY = -50 + currNode.y * -ICON_SPACING_Y (120); before the first room currNode is (0, -1)
-    float mapScrollAtNode(int y) const { return inEnding() ? 0 : std::max(0.0f, std::min(kMapScrollSpan, mapScrollFor(-50 - y * 120.0f))); }
+    float mapScrollAtNode(int y) const { return inEnding() ? 0 : std::max(0.0f, std::min(mapSpan(), mapScrollFor(-50 - y * 120.0f))); }
     // MapRoomNode's place, jitter included (the game's is unseeded; this one is a hash of the room)
     void mapNodePos(int x, int y, float ox, float sc, float& px, float& py) const {
         uint32_t h = (uint32_t)(x * 73856093) ^ (uint32_t)(y * 19349663) ^ 0x9E3779B9u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
@@ -5012,7 +5069,7 @@ struct Screen {
     }
     void drawMap(float a, float ox = 0, float oy = 0) {
         PROF("map");
-        const float sc = viewScroll + kMapScrollLo + oy, k = kMapK;
+        const float sc = viewScroll + mapLo() + oy, k = kMapK;
         static const float kSheet[3][2] = {{3000, 0}, {1980, 0.0001f}, {961, 0.0002f}};   // top, mid, bot: upper edge, depth
         for (int i = 0; i < 3; i++) {
             if (i == 1 && inEnding()) continue;                  // renderFinalActMap: top and bottom only
@@ -5291,15 +5348,15 @@ struct Screen {
             mapHover(v[idx].first, v[idx].second);
             // keep it on screen: the shared space shows y 0..504
             float px, py;
-            if (isBoss(v[idx].first, v[idx].second)) bossPos(0, viewScroll + kMapScrollLo, px, py);
-            else mapNodePos(v[idx].first, v[idx].second, 0, viewScroll + kMapScrollLo, px, py);
+            if (isBoss(v[idx].first, v[idx].second)) bossPos(0, viewScroll + mapLo(), px, py);
+            else mapNodePos(v[idx].first, v[idx].second, 0, viewScroll + mapLo(), px, py);
             if (py < 30) viewVel += 30 - py; else if (py > 470) viewVel -= py - 470;
             viewVel = std::min(viewMax(), std::max(0.0f, viewVel));
             return true;
         }
         if ((down & KEY_A) && idx >= 0) { mapPick(v[idx].first, v[idx].second); return true; }
         auto roomAt = [&](int tx, int ty) {
-            for (auto& p : v) { float px, py; const float sc = viewScroll + kMapScrollLo - (240 + kScreenGap);
+            for (auto& p : v) { float px, py; const float sc = viewScroll + mapTouch();
                                 if (isBoss(p.first, p.second)) {                // bossHb: 400 x 360
                                     bossPos(-40, sc, px, py);
                                     if (std::fabs(tx - px) < 200 * kMapK && std::fabs(ty - py) < 180 * kMapK) return (int)(&p - &v[0]);
@@ -5517,7 +5574,7 @@ struct Screen {
         if (hp >= 0) r.hp = hp;
         if (!won && inFight) r.killedBy = encounter;
         r.deck = histDeck(); r.relics = histRelics(); r.path = run.path;
-        appendRun(histPath(saveSlot()).c_str(), r);
+        disk::append(histPath(saveSlot()), runText(r));
     }
     // The relics' onEnterRoom, in pickup order. node: the room as the map has it, before a ? is rolled (so a shop behind
     // a ? wakes none of these)
@@ -9157,7 +9214,7 @@ struct Screen {
         return i >= 0 && i < 6 ? k[i] : RoomType::None;
     }
     bool mapNodeAt(int tx, int ty, int& ox, int& oy) const {   // any room with paths under a touch-screen point
-        const float sc = viewScroll + kMapScrollLo - (240 + kScreenGap);
+        const float sc = viewScroll + mapTouch();
         for (const auto& row : actMap.rows)
             for (const MapNode& n : row) {
                 if (!n.hasEdges()) continue;
@@ -9169,7 +9226,7 @@ struct Screen {
     void mapBottom() {
         float a = std::min(1.0f, viewT * 4);
         C2D_DrawRectSolid(0, 0, 0.93f, 320, 240, C(0, 0, 0, (u8)(215 * a)));   // the room dimmed where the sheet ends
-        drawMap(a, -40, -(240 + kScreenGap));
+        drawMap(a, -40, -(240 + mapGap()));
         drawInkTools(a);
         if (mapDismissable) returnButton(0.957f);
         else if (scrollWait <= 0 && tipFader > 0) {      // renderDeckViewTip: TEXT[0], 80 up from the bottom, GOLD oscillating
@@ -9220,12 +9277,7 @@ struct Screen {
     // Button prompts: the port's own icons (tools/btn_glyphs.py: the New 3DS's buttons). Each prompt is icon(s) + a label in 04b03, centred on a line.
     // SELECT: the packer's capsule with the label in white, as the other icons' letters are.
     float selectPill(float x, float yc, float z) {
-        C2D_ImageTint t; C2D_AlphaImageTint(&t, promptA);
-        const C2D_Image im = img(g_sheet, spr::btn_select);
-        C2D_DrawImageAt(im, x + 16 - im.subtex->width / 2.0f, yc - 7, z, &t, 1, 1);
-        if (keymap::phys[keymap::N - 1] != keymap::N - 1) return 32;   // End Turn moved to another button: its own glyph
-        drawText(F_TINY, "SELECT", x + 16, yc - inkMid(F_TINY, 'S'), z + 0.001f, C(255, 255, 255, (u8)(255 * promptA)), 1, false);
-        return 32;
+        return keyPill(keymap::phys[keymap::kProceed], x, yc, z, promptA);
     }
     struct Prompt { int a, b; const char* label; };   // icon sprites (-1 none, -2 the SELECT pill, -3 START's), label
     // The button guide: a 2 x 2 grid on the game's tip panel (the keyword tips' box, 150 px), between the orb and End
@@ -9297,7 +9349,7 @@ struct Screen {
         if (promptA > 0.01f) {                       // two short lines between the orb and End Turn
             Card* k = inspecting && focus < (int)c->hand.size() ? c->hand[focus] : nullptr;
             bool anyPot = false; for (auto* pp : potions) anyPot |= pp != nullptr;
-            if (viewPile) promptGrid({{spr::btn_ud, -1, tr("Scroll")}, {spr::btn_b, -1, tr("Return")}}, kOrbY, 0.41f);
+            if (viewPile) promptGrid({{spr::btn_ud, -1, viewPile == 4 ? tr("Scroll") : tr("Choose")}, {spr::btn_b, -1, tr("Return")}}, kOrbY, 0.41f);
             else if (enemyInspect >= 0) promptGrid({{spr::btn_lr, -1, enemyInspect >= (int)living().size() ? tr("You") : tr("Enemy")}, {spr::btn_b, -1, tr("Close")}}, kOrbY, 0.41f);
             else if (potAim >= 0) promptGrid({{spr::btn_lr, -1, tr("Target")}, {spr::btn_a, -1, tr("Throw")}, {spr::btn_b, -1, tr("Cancel")}}, kOrbY, 0.41f);
             else if (potOpen >= 0) promptGrid({{spr::btn_lr, -1, tr("Potion")}, {spr::btn_a, -1, potSel ? tr("Discard") : potions[potOpen] && potions[potOpen]->isThrown ? tr("Throw") : tr("Drink")}, {spr::btn_b, -1, tr("Close")}}, kOrbY, 0.41f);
@@ -10684,7 +10736,7 @@ struct Screen {
         if (h < 1) return;
         mapUpdate();
         const int row = std::max(0, mapCurY);
-        const float units = row * 150 + 180, rel = kMapY0 + viewScroll + kMapScrollLo - units * kMapK;
+        const float units = row * 150 + 180, rel = kMapY0 + viewScroll + mapLo() - units * kMapK;
         const float want = kRoadTop + kRoadH - kRoadFoot;
         scissorTop(0, kRoadTop, 400, h);
         drawMap(a, 0, want - rel);
@@ -11062,6 +11114,53 @@ struct Screen {
 #endif
     }
 #endif
+#if defined(STS3DS_DEVFILE)
+    // Dev (`soak=1`): hours of play in minutes. Every encounter of the game in turn, won by autoplay, its cards looked at, then
+    // a room or the deck, each character in turn; sdmc:/soak.txt: a line a fight, with the memory left and the longest step.
+    int soakN = 0, soakT = 0, soakTurn = 0; double soakMs = 0; u64 soakWas = 0;
+    void soakStep() {
+        static bool armed = false;
+        if (!armed) { armed = true; std::set_new_handler([] {       // out of heap: who asked, and what there was
+            std::set_new_handler(nullptr);
+            static const char* m = "sdmc:/oom.txt"; if (FILE* f = std::fopen(m, "a")) { const auto i = mallinfo(); std::fprintf(f, "out of memory: used %u free %u arena %u, biggest piece", (unsigned)i.uordblks, (unsigned)i.fordblks, (unsigned)i.arena);
+                size_t lo = 0, hi = 4 << 20; while (hi - lo > 1024) { const size_t k = (lo + hi) / 2; if (void* q = std::malloc(k)) { std::free(q); lo = k; } else hi = k; }
+                std::fprintf(f, " %u\n", (unsigned)lo); std::fclose(f); } }); }
+        const u64 now = svcGetSystemTick(); const double ms = soakWas ? (now - soakWas) / 268111.856 : 0; soakWas = now;
+        soakMs = std::max(soakMs, ms);
+        static const char* const kF[] = {"Cultist", "Jaw Worm", "2 Louse", "3 Louse", "Small Slimes", "Blue Slaver", "Red Slaver", "Looter", "Large Slime", "2 Fungi Beasts", "Gremlin Gang", "Lots of Slimes", "Exordium Thugs", "Exordium Wildlife",
+            "Gremlin Nob", "Lagavulin", "3 Sentries", "Slime Boss", "The Guardian", "Hexaghost", "Spheric Guardian", "Chosen", "Shell Parasite", "3 Byrds", "4 Byrds", "2 Thieves", "Chosen and Byrds", "Sentry and Sphere", "Cultist and Chosen", "3 Cultists",
+            "Snake Plant", "Snecko", "Centurion and Healer", "Shelled Parasite and Fungi", "Gremlin Leader", "Slavers", "Book of Stabbing", "Champ", "Automaton", "Collector", "Masked Bandits", "3 Darklings", "Orb Walker", "2 Orb Walkers", "Spire Growth",
+            "Transient", "Maw", "Writhing Mass", "Giant Head", "Time Eater", "Donu and Deca", "Awakened One", "Shield and Spear", "The Heart", "Nemesis", "Reptomancer", "Jaw Worm Horde", "Sphere and 2 Shapes", "3 Shapes", "4 Shapes"};
+        constexpr int kN = sizeof kF / sizeof *kF;
+        auto log = [&](const char* what) {
+            if (FILE* f = std::fopen("sdmc:/soak.txt", "a")) {
+                std::fprintf(f, "%4d %5.1f min lin %6u K heap %6u K of %6u worst %6.1f ms | %s\n", soakN, now / 268111856.0 / 60, (unsigned)(linearSpaceFree() >> 10), (unsigned)(mallinfo().uordblks >> 10), (unsigned)(mallinfo().arena >> 10), soakMs, what);
+                std::fclose(f); }
+            soakMs = 0; soakWas = svcGetSystemTick(); };
+        c->player.currentHealth = c->player.maxHealth;
+        if (!roomless && c->outcome() == Combat::Outcome::Ongoing) {
+            if (c->turn != soakTurn) { soakTurn = c->turn; if (c->turn >= 3) for (auto& m : c->monsters) m->currentHealth = std::min(m->currentHealth, 1); }
+            if (++soakT < 60 * 90) return;                  // a fight that will not end: on to the next
+        } else if (!roomless && rwMode == RW_NONE && viewPile == 0 && ++soakT < 60 * 120) return;
+        static int t = 0; t++;
+        if (rwMode == RW_LIST && t == 60) { for (int i = 0; i < (int)rw.size(); i++) if (rw[i].type == RwItem::Cards) { claim(i); break; } }
+        if (rwMode == RW_CARDS && t == 150) takeCard(soakN % 3);
+        if (t == 200) openView(soakN % 5 == 4 ? 4 : 1);
+        if (t == 280) { viewPile = 0; saveRun(SAVE_POST_COMBAT); }
+        if (t == 300 && soakN % 4 == 3) {
+            rwMode = RW_NONE; static const RoomType kR[] = {RoomType::Shop, RoomType::Rest, RoomType::Treasure, RoomType::Event};
+            curRoom = kR[soakN / 4 % 4]; if (curRoom == RoomType::Event) curRoom = RoomType::Shop;
+            beginRoomless(curRoom); roomUi = makeRoom(*this, curRoom); roomUi->enter(); }
+        if (t < (soakN % 4 == 3 ? 480 : 310)) return;
+        log(encounter); t = soakT = soakTurn = 0;
+        rwMode = RW_NONE; viewPile = 0; rw.clear(); cr.clear();
+        while (run.deck.size() > 25) run.deck.pop_back();
+        const int lap = soakN / kN; soakN++;
+        if (soakN % kN == 0) { run.cls = (PlayerClass)((lap + 1) % kClassCount); charstat::cur = run.cls; loadCharSheet(run.cls); buildCardPools(run.pools, chr().color); }
+        run.act = soakN % kN < 20 ? 1 : soakN % kN < 41 ? 2 : 3;
+        startFight(kF[soakN % kN], RoomKind::Monster);
+    }
+#endif
 #if defined(STS3DS_DEV) && defined(STS3DS_WALK)
     // Dev (`make walk=1`): a run from boot with no keys. The intro scrolls, the middle first-floor room is picked, each
     // fight is won (rewardDemo), rest sites Rest, the placeholder rooms Proceed, and on until the map has nothing to
@@ -11228,6 +11327,9 @@ struct Screen {
 #endif
 #if defined(STS3DS_DEV) && defined(STS3DS_AUTOPLAY)
         if (dev::play) autoplay();
+#if defined(STS3DS_DEVFILE)
+        if (dev::soak && run.active) soakStep();
+#endif
 #endif
 #if defined(STS3DS_DEV) && defined(STS3DS_VFXDEMO)
         {   // dev: `vfxdemo=1` (Makefile)
@@ -11293,6 +11395,7 @@ struct Screen {
 #include "ui/unlock.inl"
 #include "ui/runsave.inl"
 #include "ui/settings.inl"
+#include "ui/inputset.inl"
 #include "ui/mapink.inl"
 #include "ui/cardfx.inl"
 #include "ui/smallfx.inl"
@@ -11481,7 +11584,7 @@ int run() {
         // shut; on the menu's keyboard it is Confirm. Quitting is the main menu's Quit.
         if (const u32 rd = keymap::raw, rh = hidKeysHeld() | rd; (rd & KEY_START) && (rh & KEY_L) && (rh & KEY_R)) { devMenu.toggle(*s, home.get()); down = up = held = 0; }
         if (devMenu.on) { devMenu.input(*s, home.get(), down, up, held); down = up = held = 0; }
-        if ((down & KEY_START) && !home) {
+        if ((down & KEY_START) && !home && !(s->st.on && s->st.input && s->inWait >= 0)) {   // (not while Input Settings waits for a button)
             if (s->settingsUp()) { if (s->st.pop) s->st.pop = 0; else s->closeSettings(); sfx::play("UI_CLICK_1"); down = 0; }
             else if (s->canOpenSettings() && !s->unlockUp() && !s->finaleUp()) { s->iconPop[5] = 1.2f; s->openSettings(); down = 0; }
         }
@@ -11632,6 +11735,6 @@ int run() {
     gfx::spineFini();
     ui::fontsFree();
     for (C2D_SpriteSheet sh : {g_sheet, g_scene, g_map, g_relics, g_relicsL, g_camp, g_ghost, g_treasure, g_shop, g_event, g_title, g_clouds, g_ftue, g_eventBg, g_powers, g_powbig, g_potions, g_options, g_city, g_beyond}) if (sh) C2D_SpriteSheetFree(sh);
-    artq::stop(); music::exit(); sfx::exit(); C2D_Fini(); C3D_Fini(); romfsExit(); gfxExit(); return 0;
+    disk::stop(); artq::stop(); music::exit(); sfx::exit(); C2D_Fini(); C3D_Fini(); romfsExit(); gfxExit(); return 0;
 }
 } // namespace proto

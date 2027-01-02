@@ -339,30 +339,7 @@
   "ukr": "Оберіть дію та натисніть кнопку.",
   "gre": "Διάλεξε ενέργεια και πάτησε κουμπί."
  },
- "The two buttons trade places.": {
-  "fra": "Les deux boutons sont échangés.",
-  "deu": "Die beiden Tasten tauschen die Plätze.",
-  "ita": "I due tasti si scambiano.",
-  "spa": "Los dos botones se intercambian.",
-  "ptb": "Os dois botões trocam de lugar.",
-  "pol": "Oba przyciski zamienią się miejscami.",
-  "tur": "İki tuş yer değiştirir.",
-  "rus": "Две кнопки поменяются местами.",
-  "ukr": "Дві кнопки поміняються місцями.",
-  "gre": "Τα δύο κουμπιά αλλάζουν θέση."
- },
- "opens the settings during a run.": {
-  "fra": "ouvre les options en jeu.",
-  "deu": "öffnet im Run die Einstellungen.",
-  "ita": "apre le opzioni durante la partita.",
-  "spa": "abre los ajustes en la partida.",
-  "ptb": "abre as opções durante a jornada.",
-  "pol": "otwiera ustawienia podczas gry.",
-  "tur": "oyun sırasında ayarları açar.",
-  "rus": "открывает настройки во время игры.",
-  "ukr": "відкриває налаштування під час гри.",
-  "gre": "ανοίγει τις ρυθμίσεις στο παιχνίδι."
- },
+ "No gap across the map": {"fra": "Carte sans coupure", "deu": "Karte ohne Lücke", "ita": "Mappa senza stacco", "spa": "Mapa sin hueco", "ptb": "Mapa sem vão", "pol": "Mapa bez przerwy", "tur": "Haritada boşluk yok", "rus": "Карта без разрыва", "ukr": "Карта без розриву", "gre": "Χάρτης χωρίς κενό"},
  "Potions, deck and map": {
   "fra": "Potions, deck et carte",
   "deu": "Tränke, Deck und Karte",

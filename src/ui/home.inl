@@ -215,7 +215,7 @@ struct HomeUi {
         }
         if (s.st.on) s.settingsTick();
         modesTick(dt);
-        kbTick(dt); if (s.st.goInput) { s.st.goInput = false; openInput(); } inA = ease::lerp(inA, state == INPUT ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
+        kbTick(dt); if (s.st.goInput) { s.st.goInput = false; openInput(); } s.inA = ease::lerp(s.inA, state == INPUT ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
         csA = ease::lerp(csA, state == CHARSEL || (state == FADING && csA > 0.5f) ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
         hisA = ease::lerp(hisA, state == HISTORY ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
         statsA = ease::lerp(statsA, state == STATS ? 1.0f : 0.0f, 1 - std::pow(0.001f, dt * 4));
@@ -289,7 +289,7 @@ struct HomeUi {
     }
     void deleteSlot(int i) {                         // SaveSlotScreen.deleteSlot (and SaveHelper.deletePrefs)
         g_profiles.name[i].clear(); g_profiles.playtime[i] = 0; completion[i] = 0; g_profiles.save();
-        std::remove(Prefs::pathFor(i).c_str()); std::remove(Screen::histPath(i).c_str());
+        disk::remove(Prefs::pathFor(i)); disk::remove(Screen::histPath(i));
         if (i == g_profiles.def) { g_prefs.use(i); g_opt.path.clear(); }   // its options read again too
     }
 
@@ -322,7 +322,11 @@ struct HomeUi {
         if (s.st.on) { s.settingsInput(down, up, held); return; }
         if (state == CHARSEL) { charSelInput(down, up, held, tp); return; }
         if (state == MODES) { modesInput(down, up, held, tp); return; }
-        if (state == INPUT) { inInput(down, up, held, tp); return; }
+        if (state == INPUT) {
+            const auto did = s.inInput(down, up, held, tp);
+            if (did == Screen::IN_BACK) { sfx::play("UI_CLICK_1"); openPanels(3); compA = 1; }
+            else if (did == Screen::IN_GAME) { openPanels(3); compA = 1; s.openSettings(); s.st.fromMenu = true; }      // the Game Settings tab
+            return; }
         if (state == STATS) { statsInput(down, up, held, tp); return; }
         if (state == COMPENDIUM) { compInput(down, up, held, tp); return; }
         if (state == HISTORY) { hisInput(down, up, held, tp); return; }
@@ -548,10 +552,13 @@ struct HomeUi {
         darken(screenA, 0.7f, 400);
         if (slotA > 0.01f) slotsTop(0.75f);
         // each over the one it was opened from, which stays under it until it has faded in
-        if (compA > 0.01f && std::max({statsA, hisA, csA, modeA, inA}) < 0.98f) compTop(0.8f);
+        if (compA > 0.01f && std::max({statsA, hisA, csA, modeA, s.inA}) < 0.98f) compTop(0.8f);
         if (csA > 0.01f) charSelTop(0.84f);
         if (modeA > 0.01f) modesTop(0.84f);
-        if (inA > 0.01f) inTop(0.84f);
+        if (const float a = s.inA; a > 0.01f) {
+            C2D_DrawRectSolid(-8, 0, 0.84f, 416, 240, C(8, 10, 14, (u8)(255 * a)));
+            panelTop(2, 0.841f, a); C2D_DrawRectSolid(-8, 0, 0.844f, 416, 240, C(0, 0, 0, (u8)(190 * a)));
+            s.inTop(0.846f); }
         if (statsA > 0.01f && hisA < 0.98f) statsTop(0.84f);
         if (hisA > 0.01f) hisTop(0.87f);
         if (crA > 0.004f) creditsTop(0.9f);
@@ -571,10 +578,10 @@ struct HomeUi {
                 deleteBottom(0.85f, spr::kSettingsScreenText[0], spr::kSettingsScreenText[2], spr::kConfirmPopupText[2], spr::kConfirmPopupText[3]);
             else deleteBottom(0.85f, spr::kDeletePopupText[0], spr::kDeletePopupText[3], spr::kDeletePopupText[1], spr::kDeletePopupText[2]);
         }
-        if (compA > 0.01f && std::max({statsA, hisA, csA, modeA, inA}) < 0.98f) compBottom(0.8f);
+        if (compA > 0.01f && std::max({statsA, hisA, csA, modeA, s.inA}) < 0.98f) compBottom(0.8f);
         if (csA > 0.01f) charSelBottom(0.84f);
         if (modeA > 0.01f) modesBottom(0.84f);
-        if (inA > 0.01f) inBottom(0.84f);
+        if (s.inA > 0.01f) s.inBottom(0.84f, 0.001f, state != INPUT);
         if (statsA > 0.01f && hisA < 0.98f) statsBottom(0.84f);
         if (hisA > 0.01f) hisBottom(0.87f);
         if (kbA > 0.01f) kbBottom(0.92f);
@@ -585,7 +592,7 @@ struct HomeUi {
 #include "ui/compendium.inl"
 #include "ui/gallery.inl"
 #include "ui/keyboard.inl"
-#include "ui/inputset.inl"
+void openInput() { state = INPUT; s.inOpen(); }
 #include "ui/playmodes.inl"
 #include "ui/history.inl"
     // ---- CreditsScreen: the black fades in over 2 s, the logo and the lines scroll up at 50 px/s (D-pad up / down

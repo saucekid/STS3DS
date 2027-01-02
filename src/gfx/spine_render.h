@@ -4,6 +4,7 @@
 #include <3ds.h>
 #include <atomic>
 #include <citro3d.h>
+#include <functional>
 #include <memory>
 #include <string>
 #include "spine/spine.h"
@@ -37,6 +38,7 @@ bool spineInit();
 void spineFini();
 // Call once per frame before the first spineDraw (recycles the vertex buffer of two frames ago).
 void spineBeginFrame();
+void spineForget(const std::function<bool(const std::string&)>& keep);   // as much heap as is over the limit: whole skeletons, the one drawn longest ago first. None of them may be in use
 void spinePurge();               // small memory: every skeleton's texture goes (none drawn in the last frames)
 int spineEpoch();                // how many draws so far: each leaves citro2d's plain blend and depth state behind
 // The screen the next spineDraw goes to: 400 (top, the default) or 320 (touch). Set it back to 400 after.

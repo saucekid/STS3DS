@@ -71,7 +71,7 @@ void kbInput(u32 down, u32 up, u32 held, const touchPosition& tp) {
         if (r && Screen::onReturn(lastX, lastY)) { kbClose(false); return; }
         if (c && Screen::onConfirm(lastX, lastY)) { kbClose(true); return; }
     }
-    if (down & KEY_START) { kbClose(true); return; }
+    if ((down | keymap::raw) & KEY_START) { kbClose(true); return; }
     if ((down & KEY_B) && kbText.empty()) { kbClose(false); return; }
     if (down & KEY_B) { kbBtn = 0; kbType(kbFind('\b')); }
     else if ((held & KEY_B) && ++kbBtn > 24 && kbBtn % 5 == 0) kbType(kbFind('\b'));

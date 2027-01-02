@@ -2,6 +2,7 @@
 #include "gfx/pace.h"
 #include <citro2d.h>
 #include <tex3ds.h>
+#include <malloc.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -90,17 +91,29 @@ static bool upload(const SpineAsset& a, const std::string& t3x) {
     return true;
 }
 void spinePurge() { for (auto& a : g_assets) if (a->state == 3 && a->ok && !a->out) { C3D_TexDelete(&a->tex); a->out = true; } }
+void spineForget(const std::function<bool(const std::string&)>& keep) {
+    constexpr size_t kHeap = 4 * 1024 * 1024;            // of 12 MB: reading a big one takes some four more for a moment
+    bool synced = false;
+    while ((size_t)mallinfo().uordblks > kHeap) {
+        size_t o = g_assets.size();
+        for (size_t i = 0; i < g_assets.size(); i++)
+            if (g_assets[i]->state == 3 && (o == g_assets.size() || g_assets[i]->drawn < g_assets[o]->drawn) && !keep(g_assets[i]->name)) o = i;
+        if (o == g_assets.size()) return;
+        if (!synced) { synced = true; C3D_FrameSync(); }   // the last frame may still be drawing one
+        if (g_assets[o]->ok && !g_assets[o]->out) C3D_TexDelete(&g_assets[o]->tex);
+        g_assets.erase(g_assets.begin() + o);
+    }
+}
 void spineBeginFrame() {
     if (pace::dry) return;
     g_buf ^= 1; g_vUsed = g_iUsed = 0; g_frame++;
-    if (!pace::small) return;
-    // Small memory: past 3 MB of textures, the one drawn longest ago goes (not within two seconds: the GPU is done with it)
+    // Past 3 MB of textures (a New 3DS: 20 MB, or the memory running low), the one drawn longest ago goes (not within two seconds: the GPU is done with it)
     size_t sum = 0; const SpineAsset* old = nullptr;
     for (auto& a : g_assets) if (a->state == 3 && a->ok && !a->out) {
         sum += a->tex.size;
         if (g_frame - a->drawn > 120 && (!old || a->drawn < old->drawn)) old = a.get();
     }
-    if (old && (sum > 3 * 1024 * 1024 || pace::tight())) { C3D_TexDelete(&old->tex); old->out = true; }
+    if (old && (sum > (pace::small ? 3u : 20u) * 1024 * 1024 || pace::tight() || pace::low())) { C3D_TexDelete(&old->tex); old->out = true; }
 }
 
 const char* g_lastFail = nullptr;

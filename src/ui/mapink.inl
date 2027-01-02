@@ -77,7 +77,7 @@ void inkLine(float ax, float ay, float ar, float bx, float by, float br, int col
     ink.dirty = true; if (!rub) ink.any = true;
 }
 // the touch screen's (x, y) on the picture: its row 0 is kInkTop over the sheet's units 0
-float inkRow(float y) const { return y + 240 + kScreenGap - (kMapY0 + viewScroll + kMapScrollLo) + kInkTop; }
+float inkRow(float y) const { return y - (kMapY0 + viewScroll + mapTouch()) + kInkTop; }
 void inkDown(float x, float y) {
     if (!inkReady()) { sfx::play("CARD_REJECT"); ink.touch = false; return; }
     ink.moved = false; ink.px = ink.mx = x; ink.py = ink.my = inkRow(y); ink.r = 0.9f; ink.tx = x; ink.ty = y;
@@ -89,7 +89,7 @@ void inkMove(float x, float y) {
     if (ink.col == 4) {
         inkLine(ink.px, ink.py, 8, nx, ny, 8, 4); ink.px = nx; ink.py = ny; ink.moved = true;
         for (size_t i = 0; i < ink.marks.size();) {          // a ring goes whole, where the rubber meets it
-            float mx, my; mapNodePos(ink.marks[i].x, ink.marks[i].y, -40, viewScroll + kMapScrollLo - (240 + kScreenGap), mx, my);
+            float mx, my; mapNodePos(ink.marks[i].x, ink.marks[i].y, -40, viewScroll + mapTouch(), mx, my);
             const float q = std::hypot(mx - x, my - y); if (q < 18) { ink.marks.erase(ink.marks.begin() + i); ink.dirty = true; } else i++;
         }
         return;
@@ -238,8 +238,7 @@ uint32_t inkKey() const { return (uint32_t)run.seed ^ (uint32_t)((uint64_t)run.s
 void inkSave() {
     if (!ink.dirty || !run.active) return;
     ink.dirty = false;
-    if (!ink.any || ink.wiped) { std::remove(inkPath().c_str()); return; }
-    FILE* f = std::fopen(inkPath().c_str(), "wb"); if (!f) return;
+    if (!ink.any || ink.wiped) { disk::remove(inkPath()); return; }
     std::vector<u16> out = {0x4E49, 0x314B, (u16)inkKey(), (u16)(inkKey() >> 16), (u16)ink.marks.size()};
     for (auto& m : ink.marks) { out.push_back((u16)((u8)m.x << 8 | (u8)m.y)); out.push_back((u16)(m.col << 12 | ((int)m.ang & 0xFFF))); }
     u16 was = 0; int n = 0;
@@ -249,13 +248,11 @@ void inkSave() {
         was = p; n++;
     }
     out.push_back((u16)n); out.push_back(was);
-    std::fwrite(out.data(), 2, out.size(), f); std::fclose(f);
+    disk::write(inkPath(), std::string((const char*)out.data(), out.size() * 2));
 }
 void inkLoad() {
-    FILE* f = std::fopen(inkPath().c_str(), "rb"); if (!f) return;
-    std::vector<u16> v; std::fseek(f, 0, SEEK_END); const long len = std::ftell(f); std::rewind(f);
-    if (len >= 10 && len < 2 << 20) { v.resize(len / 2); if (std::fread(v.data(), 2, v.size(), f) != v.size()) v.clear(); }
-    std::fclose(f);
+    std::string s; if (!disk::read(inkPath(), s, false)) return;
+    std::vector<u16> v(s.size() / 2); std::memcpy(v.data(), s.data(), v.size() * 2);
     if (v.size() < 5 || v[0] != 0x4E49 || v[1] != 0x314B || (v[2] | (uint32_t)v[3] << 16) != inkKey() || !inkReady()) return;
     size_t at = 5;
     for (int i = 0; i < v[4] && at + 1 < v.size(); i++, at += 2) {
